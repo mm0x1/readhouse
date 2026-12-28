@@ -22,8 +22,7 @@
 <style>
 	.toaster {
 		position: fixed;
-		inset: auto 0 calc(var(--frame-inner) + var(--space-4) + var(--safe-bottom))
-			var(--toast-side, 0);
+		inset: auto 0 calc(var(--space-3) + var(--space-4) + var(--safe-bottom)) var(--toast-side, 0);
 		z-index: var(--layer-overlay);
 		display: grid;
 		gap: var(--space-2);
@@ -37,10 +36,10 @@
 		bottom: calc(var(--player-height) + var(--space-3) + var(--safe-bottom));
 	}
 
-	/* Above the mini player on the shelf: its height is one tap target plus padding and rules. */
+	/* Clear the compact player, including its desktop inset and both rules. */
 	:global(body:has([data-mini-player])) .toaster {
 		bottom: calc(
-			var(--space-5) + var(--safe-bottom) + var(--tap-min) + var(--space-2) * 3 +
+			var(--space-4) + var(--safe-bottom) + var(--mini-line-height) + var(--space-2) * 3 +
 				var(--border-double) * 2
 		);
 	}

@@ -5,7 +5,9 @@
 
 import { gzipSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
-import { lockedURL } from './books.js';
+import { lockedURL, settle } from './books.js';
+
+const TEST_PASSCODE = 'correct horse';
 
 const STORY = [
 	'Chapter 1',
@@ -23,8 +25,8 @@ const STORY = [
 	'The end of the test story.'
 ].join('\n');
 
-async function addPastedBook(page: Page, title: string) {
-	await page.goto('/');
+async function addPastedBook(page: Page, title: string, library = '/') {
+	await page.goto(library);
 	await page.getByRole('button', { name: 'Add a book' }).click();
 	const sheet = page.getByRole('dialog', { name: 'Add a book' });
 	await expect(sheet).toBeVisible();
@@ -140,7 +142,7 @@ test('reads a pasted book aloud and keeps going between passages and chapters', 
 	if (contents.sheet) await expect(contents.list).toBeHidden();
 	await expect(page.getByRole('heading', { level: 1, name: 'Chapter 3' })).toBeVisible();
 
-	// Back in the library the book shows its place, and the session continues in a mini player.
+	// Back in the library the book shows its place, and the listening session continues.
 	await libraryLink(page).click();
 	await expect(page.getByRole('link', { name: new RegExp(title) }).first()).toContainText(
 		'Chapter 3 of 3'
@@ -148,8 +150,8 @@ test('reads a pasted book aloud and keeps going between passages and chapters', 
 	await expect(page.getByRole('complementary', { name: 'Now reading' })).toContainText(title);
 });
 
-test('a pause right as a passage ends stays paused', async ({ page }, testInfo) => {
-	// Keep hold of the player's audio element (it is never in the page) to finish a passage.
+// The player's audio element is never attached to the page.
+async function capturePlayerAudio(page: Page) {
 	await page.addInitScript(() => {
 		const Native = window.Audio;
 		window.Audio = function (src?: string) {
@@ -158,6 +160,10 @@ test('a pause right as a passage ends stays paused', async ({ page }, testInfo) 
 			return audio;
 		} as unknown as typeof Audio;
 	});
+}
+
+test('a pause right as a passage ends stays paused', async ({ page }, testInfo) => {
+	await capturePlayerAudio(page);
 	await addPastedBook(page, `Pause ${testInfo.project.name}`);
 	await page.getByRole('button', { name: 'Play' }).click();
 	await expect(
@@ -186,6 +192,141 @@ test('a pause right as a passage ends stays paused', async ({ page }, testInfo) 
 test.describe(() => {
 	// page.route can't see requests from a page a service worker controls.
 	test.use({ serviceWorkers: 'block' });
+
+	test('a failed page can be retried without losing the listening session', async ({
+		page
+	}, testInfo) => {
+		const title = `Retry page ${testInfo.project.name}`;
+		await addPastedBook(page, title);
+		await libraryLink(page).click();
+		const settingsData = '**/settings/__data.json*';
+		await page.route(settingsData, (route) =>
+			route.fulfill({ status: 503, json: { message: 'Internal error details' } })
+		);
+		await page.getByRole('link', { name: 'Settings' }).click();
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('This page didn\u2019t open.');
+		await expect(page.getByText('Internal error details')).toHaveCount(0);
+		const player = page.getByRole('complementary', { name: 'Now reading' });
+		await expect(player).toContainText(title);
+		const retry = page.getByRole('button', { name: 'Try again' });
+		await retry.focus();
+		await page.keyboard.press('Enter');
+		await expect(page.getByRole('status')).toContainText('Still unavailable');
+		await expect(retry).toBeFocused();
+		await page.unroute(settingsData);
+		await retry.click();
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Settings');
+		await expect(player).toContainText(title);
+	});
+
+	test('Unlock distinguishes a rejected passcode from a lost connection', async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		const settings = `${lockedURL()}/settings`;
+		await page.goto(settings);
+		await settle(page);
+		const input = page.getByLabel('Passcode', { exact: true });
+		const unlock = page.getByRole('button', { name: 'Unlock', exact: true });
+		const problem = page.getByRole('alert');
+		await input.fill('mistyped');
+		await page.getByRole('button', { name: 'Show passcode' }).click();
+		await expect(input).toHaveAttribute('type', 'text');
+		await page.getByRole('button', { name: 'Hide passcode' }).click();
+		await expect(input).toHaveAttribute('type', 'password');
+		await unlock.click();
+		await expect(page.getByRole('button', { name: /Unlocking/ })).toBeDisabled();
+		await expect(page.locator('.disc')).toHaveCSS('transform', 'none');
+		await expect(problem).toContainText('That passcode is not right');
+		await expect(input).toHaveValue('');
+		await expect(input).toBeFocused();
+		await expect(input).toHaveAttribute('aria-invalid', 'true');
+
+		await page.route('**/api/unlock', (route) => route.abort(), { times: 1 });
+		await input.fill(TEST_PASSCODE);
+		await expect(problem).toBeEmpty();
+		await input.press('Enter');
+		await expect(problem).toContainText('Check your connection');
+		await expect(input).toHaveValue(TEST_PASSCODE);
+		await expect(input).toHaveAttribute('type', 'password');
+		await unlock.click();
+		await expect(page).toHaveURL(settings);
+	});
+
+	test('Contents clears stale results and retries search and offline saves', async ({
+		page
+	}, testInfo) => {
+		await addPastedBook(page, `Retry ${testInfo.project.name}`);
+		const { list, sheet } = await openContents(page);
+		const field = list.getByRole('searchbox');
+		await field.fill('lamp');
+		await expect(list.locator('mark')).toHaveText('lamp');
+		await page.route('**/search?*', (route) => route.fulfill({ status: 503 }), { times: 1 });
+		await field.fill('GREY and');
+		await expect(list.getByRole('status')).toContainText('Check the connection');
+		await expect(list.locator('mark')).toHaveCount(0);
+		await list.getByRole('button', { name: 'Try again' }).click();
+		await expect(list.locator('mark')).toHaveText('grey and');
+		await list.getByRole('button', { name: 'Clear search' }).click();
+		await expect(field).toBeFocused();
+
+		await page.route('**/api/speech', (route) => route.fulfill({ status: 503 }), { times: 1 });
+		await list.getByRole('button', { name: 'Save Chapter 2 for offline listening' }).click();
+		const problem = sheet ? list.getByRole('alert') : page.getByRole('list', { name: 'Problems' });
+		await expect(problem).toContainText('wasn\u2019t saved');
+		await problem.getByRole('button', { name: 'Try again' }).click();
+		await expect(list.getByRole('button', { name: /Chapter 2 is saved/ })).toBeVisible({
+			timeout: 15000
+		});
+		await expect(problem).toBeHidden();
+	});
+
+	test('retrying the AllTalk check keeps unsaved voice edits', async ({ page }) => {
+		await page.route('**/api/status', (route) => route.fulfill({ status: 503 }), { times: 1 });
+		await openSettings(page);
+		await page.getByLabel('Language', { exact: true }).selectOption('fr');
+		await page.getByRole('link', { name: 'Check AllTalk' }).click();
+		await page.getByRole('button', { name: 'Retry connection' }).click();
+		await expect(page.getByText(/^Connected/)).toBeVisible();
+		await expect(page.getByLabel('Language', { exact: true })).toHaveValue('fr');
+		await expect(page.getByText('Unsaved changes')).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Retry connection' })).toHaveCount(0);
+	});
+
+	test('Listen starts at the saved chapter on the shelf and Read keeps the session', async ({
+		page
+	}, testInfo) => {
+		const title = `On the record ${testInfo.project.name}`;
+		await addPastedBook(page, title);
+		const contents = await openContents(page);
+		await contents.list.getByRole('button', { name: /^Chapter 2/ }).click();
+		await libraryLink(page).click();
+		await expect(page).toHaveURL('/');
+		await expect(page.getByText('Chapter 2 of 3', { exact: false })).toBeVisible();
+		// A fresh visit has no player or chapter data in memory.
+		await page.reload();
+		await settle(page);
+		const current = page.getByRole('complementary', { name: 'Now reading' });
+		await expect(page.getByRole('link', { name: new RegExp(title) })).toHaveCount(1);
+		const listen = current.getByRole('button', { name: 'Listen' });
+		await page.route(
+			'**/api/speech',
+			(route) => route.fulfill({ status: 503, json: { message: 'Offline' } }),
+			{ times: 1 }
+		);
+		const first = page.waitForRequest('**/api/speech');
+		await listen.click();
+		expect((await first).postDataJSON()).toMatchObject({ chapter: 1, passage: 0 });
+		await expect(current.getByRole('status')).toContainText('AllTalk');
+
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await listen.click();
+		await expect(current.getByText('Now playing')).toBeVisible();
+		await expect(current.locator('.disc')).toHaveCSS('transform', 'none');
+		await current.getByRole('button', { name: 'Pause' }).click();
+		await expect(listen).toBeVisible();
+		await current.getByRole('link', { name: 'Read', exact: true }).click();
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Chapter 2');
+		await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+	});
 
 	test('short dialogue is read together, and passage length is a setting', async ({
 		page
@@ -314,10 +455,7 @@ test('following the voice scrolls without gliding when motion is reduced', async
 	if (await pause.isVisible()) await pause.click();
 });
 
-test('the desktop sidebar shows the chapter being read in the middle', async ({
-	page
-}, testInfo) => {
-	test.skip(testInfo.project.name !== 'desktop', 'The sidebar is the desktop layout');
+test('Contents centres the current chapter and keeps Find visible', async ({ page }, testInfo) => {
 	const chapters = Array.from(
 		{ length: 40 },
 		(_, i) => `Chapter ${i + 1}\n\nThe ${i + 1}th chapter, with a title long enough to wrap.`
@@ -333,12 +471,15 @@ test('the desktop sidebar shows the chapter being read in the middle', async ({
 	});
 	expect(placed.status()).toBe(204);
 	await page.goto(`/book/${id}`);
-	const list = page.getByRole('navigation', { name: 'Contents' });
+	const { list, sheet } = await openContents(page);
+	const viewport = sheet ? list.locator('ol.contents') : list;
 	const current = list.locator('[aria-current="true"]');
 	await expect(current).toHaveText(/Chapter 31/);
+	await expect(list.getByRole('searchbox')).toBeInViewport({ ratio: 1 });
+	await expect(current).toBeInViewport({ ratio: 1 });
 	await expect
 		.poll(async () => {
-			const [box, row] = await Promise.all([list.boundingBox(), current.boundingBox()]);
+			const [box, row] = await Promise.all([viewport.boundingBox(), current.boundingBox()]);
 			if (!box || !row) return Infinity;
 			// Centred: chapters before and after it show too.
 			return Math.abs(row.y + row.height / 2 - (box.y + box.height / 2)) / row.height;
@@ -401,12 +542,19 @@ test('/ goes to the find field', async ({ page }, testInfo) => {
 	await page.keyboard.press('/');
 	const field = page.getByRole('searchbox', { name: 'Find in the book' }).locator('visible=true');
 	await expect(field).toBeFocused();
+	const sheet = page.getByRole('dialog', { name: 'Contents' });
+	if (await sheet.isVisible()) {
+		await page.keyboard.press('Escape');
+		await expect(sheet).toBeHidden();
+		await page.keyboard.press('/');
+		await expect(field).toBeFocused();
+	}
 	// Typing a / in the field is just a character.
 	await page.keyboard.type('a/b');
 	await expect(field).toHaveValue('a/b');
 });
 
-test('a place found deep in a long chapter is on screen after the jump', async ({
+test('a place deep in a long chapter is on screen after finding it and reopening the book', async ({
 	page
 }, testInfo) => {
 	const paragraphs = Array.from(
@@ -438,6 +586,18 @@ test('a place found deep in a long chapter is on screen after the jump', async (
 			})
 		)
 		.toBe(true);
+
+	// No browser scroll restoration or live player to bring the saved words back into view.
+	await page.goto('/');
+	await settle(page);
+	await page
+		.getByRole('link')
+		.filter({ hasText: `Deep ${testInfo.project.name}` })
+		.click();
+	await expect(page.locator('article.page').getByText('a quokka smiles')).toBeInViewport({
+		ratio: 1
+	});
+	await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 });
 
 test('the player says how far into the book, unless this device turns it off', async ({
@@ -482,12 +642,19 @@ test('settings show AllTalk voices and save the voice', async ({ page }) => {
 	await page.getByRole('combobox', { name: 'Voice', exact: true }).selectOption('male_01.wav');
 	await page.getByRole('button', { name: 'Save voice' }).click();
 	await expect(page.getByText('Saved.')).toBeVisible();
+	await page.getByRole('combobox', { name: 'Voice', exact: true }).selectOption('');
+	await expect(page.getByText('Unsaved changes')).toBeVisible();
+	await expect(page.getByText('Saved.')).toHaveCount(0);
 	await page.reload();
 	await expect(page.getByRole('combobox', { name: 'Voice', exact: true })).toHaveValue(
 		'male_01.wav'
 	);
 	await page.getByRole('combobox', { name: 'Voice', exact: true }).selectOption('');
 	await page.getByRole('button', { name: 'Save voice' }).click();
+	await expect(page.getByText('Saved.')).toBeVisible();
+	await page.reload();
+	await expect(page.getByText(/^Connected/)).toBeVisible();
+	await expect(page.getByRole('combobox', { name: 'Voice', exact: true })).toHaveValue('');
 
 	await page.getByRole('button', { name: 'Stop preparing audio' }).click();
 	await expect(page.getByRole('list', { name: 'Notices' })).toContainText(
@@ -569,6 +736,49 @@ test('removing a book asks first', async ({ page }, testInfo) => {
 	await expect(remove).toHaveCount(0);
 });
 
+test('a long title never hides the removal warning on reopening', async ({ page }, testInfo) => {
+	await page.setViewportSize({ width: 320, height: 570 });
+	await page.addInitScript(() => localStorage.setItem('readhouse:text-size', 'extra-large'));
+	const title = `Long ${testInfo.project.name} ${'Thunderstorm'.repeat(23)}`;
+	await addPastedBook(page, title);
+	await page.goto('/');
+	const remove = page.getByRole('button', { name: `Remove ${title}` });
+	await remove.click();
+	const question = page.getByRole('alertdialog');
+	const warning = question.getByText(/every\sdevice/);
+	await expect(question.getByRole('button', { name: 'Keep it' })).toBeFocused();
+	await question.getByText(title, { exact: true }).evaluate((node) => node.scrollIntoView(false));
+	await expect(warning).not.toBeInViewport();
+	await question.getByRole('button', { name: 'Keep it' }).click();
+	await remove.click();
+	await expect(warning).toBeInViewport();
+	await expect(question.getByRole('button', { name: 'Keep it' })).toBeFocused();
+});
+
+test('removing offline copies leaves the book and compact player available', async ({
+	page
+}, testInfo) => {
+	const title = `Copies ${testInfo.project.name}`;
+	await addPastedBook(page, title);
+	await libraryLink(page).click();
+	await page.getByRole('link', { name: 'Settings' }).click();
+	const remove = page.getByRole('button', { name: 'Remove offline copies' });
+	const question = page.getByRole('alertdialog', { name: 'Remove offline copies?' });
+	await remove.click();
+	const keep = question.getByRole('button', { name: 'Keep copies' });
+	await expect(keep).toBeFocused();
+	await keep.click();
+	await expect(question).toBeHidden();
+	await remove.click();
+	await question.getByRole('button', { name: 'Remove copies' }).click();
+	await expect(page.getByRole('list', { name: 'Notices' })).toContainText('Offline copies removed');
+	const mini = page.getByRole('complementary', { name: 'Now reading' });
+	await mini.getByRole('button', { name: 'Play' }).click();
+	await mini.getByRole('button', { name: 'Pause' }).click();
+	await mini.getByRole('link', { name: new RegExp(title) }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Chapter 1' })).toBeVisible();
+});
+
 test('text can be made larger or smaller on this device', async ({ page }, testInfo) => {
 	await addPastedBook(page, `Large ${testInfo.project.name}`);
 	const reader = page.url();
@@ -589,7 +799,7 @@ test('text can be made larger or smaller on this device', async ({ page }, testI
 		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 	);
 	expect(overflow).toBeLessThanOrEqual(0);
-	// The player's controls fit inside its margins, so nothing slips under the page frame.
+	// The player's controls fit inside its margins.
 	const player = page.locator('[data-player]');
 	const [bar, count] = await Promise.all([
 		player.boundingBox(),
@@ -597,6 +807,16 @@ test('text can be made larger or smaller on this device', async ({ page }, testI
 	]);
 	const margin = await player.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
 	expect(count!.x + count!.width).toBeLessThanOrEqual(bar!.x + bar!.width - margin + 1);
+	const controls = await player.getByRole('button').evaluateAll((buttons) =>
+		buttons.map((button) => {
+			const { width, left, right } = button.getBoundingClientRect();
+			return { width, left, right };
+		})
+	);
+	for (const [index, box] of controls.entries()) {
+		expect(box.width).toBeGreaterThanOrEqual(44);
+		if (index > 0) expect(box.left).toBeGreaterThanOrEqual(controls[index - 1].right);
+	}
 });
 
 test('pages fit the screen without sideways scrolling', async ({ page }, testInfo) => {
@@ -649,6 +869,37 @@ test('a saved chapter keeps playing without a connection', async ({ page, contex
 	}
 });
 
+test('Add a book keeps the draft and puts a failed upload beside the file picker', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	await settle(page);
+	const open = page.getByRole('button', { name: 'Add a book' });
+	await open.click();
+	const sheet = page.getByRole('dialog', { name: 'Add a book' });
+	const submit = sheet.getByRole('button', { name: 'Add', exact: true });
+	const text = sheet.getByPlaceholder('Paste here');
+	await expect(submit).toBeInViewport({ ratio: 1 });
+	await text.fill('   ');
+	await expect(submit).toBeDisabled();
+	await text.fill('A fresh page.');
+	await expect(sheet.getByText('3 words')).toBeVisible();
+	await sheet.getByLabel('Choose a file').setInputFiles({
+		name: 'empty.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.alloc(0)
+	});
+	const alert = sheet.getByRole('alert');
+	await expect(alert).toContainText('The file is empty.');
+	await expect(alert).toBeInViewport({ ratio: 1 });
+	await sheet.getByRole('button', { name: 'Close' }).click();
+	await open.click();
+	await expect(alert).toHaveCount(0);
+	await expect(text).toHaveValue('A fresh page.');
+	await expect(submit).toBeEnabled();
+});
+
 test('a file or link shared from another app arrives in the library', async ({
 	page
 }, testInfo) => {
@@ -690,6 +941,46 @@ test('a file or link shared from another app arrives in the library', async ({
 	await expect(page).toHaveURL(/\/$/);
 });
 
+test('a missing book and an invalid link both lead back to the shelf', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	for (const [path, subject] of [
+		['/book/00000000-0000-4000-8000-000000000000', 'book'],
+		['/book/old-link', 'page']
+	]) {
+		const response = await page.goto(path);
+		expect(response?.status()).toBe(404);
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+			`This ${subject} isn\u2019t here.`
+		);
+		await expect(page.locator('.shelf .lean')).toHaveCSS('animation-name', 'none');
+		await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+		await page.getByRole('link', { name: 'Back to the shelf' }).click();
+		await expect(page).toHaveURL('/');
+		await expect(page.getByRole('button', { name: 'Add a book' })).toBeVisible();
+	}
+});
+
+test('Unlock hides the previous book when locking during playback', async ({ page }, testInfo) => {
+	const locked = lockedURL();
+	await page.goto(`${locked}/unlock`);
+	await settle(page);
+	await page.getByLabel('Passcode').fill(TEST_PASSCODE);
+	await page.getByRole('button', { name: 'Unlock' }).click();
+	await expect(page).toHaveURL(`${locked}/`);
+	const title = `Private book ${testInfo.project.name}`;
+	await addPastedBook(page, title, `${locked}/`);
+	await page.getByRole('button', { name: 'Play' }).click();
+	await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+	await libraryLink(page).click();
+	await page.getByRole('link', { name: 'Settings' }).click();
+	await expect(page.getByRole('complementary', { name: 'Now reading' })).toContainText(title);
+	await page.getByRole('button', { name: 'Lock this device' }).click();
+	await expect(page).toHaveURL(`${locked}/unlock`);
+	await expect(page.getByLabel('Passcode')).toBeVisible();
+	await expect(page.getByText(title)).toHaveCount(0);
+	await expect(page.locator('[data-mini-player]')).toHaveCount(0);
+});
+
 test('a share to a locked device waits through unlocking', async ({ page }, testInfo) => {
 	const locked = lockedURL();
 	await page.goto(`${locked}/unlock`);
@@ -709,7 +1000,7 @@ test('a share to a locked device waits through unlocking', async ({ page }, test
 	);
 	await page.goto(`${locked}/?shared`);
 	await expect(page).toHaveURL(/\/unlock\?next=/);
-	await page.getByLabel('Passcode').fill('correct horse');
+	await page.getByLabel('Passcode').fill(TEST_PASSCODE);
 	await page.getByRole('button', { name: 'Unlock' }).click();
 	await expect(page.getByRole('dialog', { name: 'Add a book' })).toContainText(name);
 });
@@ -730,6 +1021,76 @@ test('marks the sentence being read in a long paragraph', async ({ page }, testI
 	const speaking = page.locator('article.page .speaking');
 	await expect(speaking.first()).toContainText(/sentence/);
 	await page.getByRole('button', { name: /^(Pause|Play)$/ }).click();
+});
+
+test('reading speed changes live, closes the sheet and survives reopening the book', async ({
+	page
+}, testInfo) => {
+	await capturePlayerAudio(page);
+	await addPastedBook(page, `Speed ${testInfo.project.name}`);
+	await page.getByRole('button', { name: 'Play' }).click();
+	await expect(page.locator('article.page .speaking').first()).toBeVisible();
+	const trigger = page.getByRole('button', { name: /^Reading speed/ });
+	const sheet = page.getByRole('dialog', { name: 'Reading speed' });
+	await trigger.click();
+	await expect(sheet.getByRole('button', { pressed: true })).toHaveAccessibleName(
+		/^1\u00d7 60 min per hour of audio/
+	);
+	await sheet.getByRole('button', { name: /^1\.75\u00d7 34 min per hour of audio/ }).click();
+	await expect(sheet).toBeHidden();
+	await expect(trigger).toHaveAccessibleName('Reading speed: 1.75\u00d7');
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { playerAudio: HTMLAudioElement }).playerAudio.playbackRate
+		)
+	).toBe(1.75);
+	await page.reload();
+	await trigger.click();
+	await expect(sheet.getByRole('button', { pressed: true })).toHaveAccessibleName(/^1\.75\u00d7/);
+	await sheet.getByRole('button', { name: /^1\u00d7/ }).click();
+	await expect(trigger).toHaveAccessibleName('Reading speed: 1\u00d7');
+});
+
+test('the sleep timer counts down, can be replaced and turns off without pausing', async ({
+	page
+}, testInfo) => {
+	await page.clock.install();
+	await addPastedBook(page, `Timer ${testInfo.project.name}`);
+	const timer = page.getByRole('button', { name: /^Sleep timer/ });
+	const sheet = page.getByRole('dialog', { name: 'Sleep timer' });
+	await timer.click();
+	await sheet.getByRole('button', { name: '30 min' }).click();
+	await expect(sheet).toBeHidden();
+	await page.clock.fastForward('02:00');
+	await timer.click();
+	await expect(sheet).toContainText('28 min left');
+	await expect(sheet.getByText(/^Pauses at /)).toBeVisible();
+	await sheet.getByRole('button', { name: '10 min' }).click();
+	await expect(timer).toHaveAccessibleName('Sleep timer: 10 min');
+	await timer.click();
+	await sheet.getByRole('button', { name: 'Turn off' }).click();
+	await expect(timer).toHaveAccessibleName('Sleep timer');
+	await page.clock.fastForward('30:00');
+	await expect(page.getByText('Sleep timer: paused. Sleep well.')).toBeHidden();
+});
+
+test('timer expiry returns keyboard focus to the paused reader', async ({
+	page,
+	isMobile
+}, testInfo) => {
+	test.skip(isMobile, 'Check keyboard focus on desktop');
+	await page.clock.install();
+	await addPastedBook(page, `Expiry ${testInfo.project.name}`);
+	const timer = page.getByRole('button', { name: /^Sleep timer/ });
+	const sheet = page.getByRole('dialog', { name: 'Sleep timer' });
+	await timer.click();
+	await sheet.getByRole('button', { name: '10 min' }).click();
+	await timer.press('Enter');
+	await sheet.getByRole('button', { name: 'Turn off' }).focus();
+	await page.clock.fastForward('10:00');
+	await expect(sheet).toBeHidden();
+	await expect(timer).toBeFocused();
+	await expect(page.getByText('Sleep timer: paused. Sleep well.')).toBeVisible();
 });
 
 test('the sleep timer can stop at the end of the chapter', async ({ page }, testInfo) => {
@@ -794,12 +1155,23 @@ test('keyboard: shortcuts never fire inside a sheet', async ({ page, isMobile },
 	await page.getByRole('button', { name: /^Reading speed/ }).click();
 	const sheet = page.getByRole('dialog', { name: 'Reading speed' });
 	await expect(sheet).toBeVisible();
+	await expect(sheet.getByRole('button', { pressed: true })).toBeFocused();
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowRight');
+	await expect(sheet.getByRole('button', { name: /^1\.25\u00d7/ })).toBeFocused();
 	await page.keyboard.press('Escape');
 	await expect(sheet).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Reading speed: 1\u00d7' })).toBeFocused();
 	await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
 	await expect(current).toContainText('The lamp was lit');
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Space');
+	await expect(page.getByRole('button', { name: 'Reading speed: 1.5\u00d7' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(sheet.getByRole('button', { name: /^1\.5\u00d7/, pressed: true })).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
 });
 
 test('the reader stays within its script budget', async ({ page }, testInfo) => {

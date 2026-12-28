@@ -6,15 +6,11 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { addBook, PRIDE, settle, useTheme } from './books.js';
+import { addBook, lockedURL, PRIDE, settle, useTheme } from './books.js';
 
 const THEMES = ['light', 'dark', 'sepia'] as const;
 
-/**
- * No violations, and no contrast left unchecked, once transitions have ended. The page frame is hidden first: it is
- * transparent inside, but it lies over the whole page, so axe couldn't tell any text's
- * background through it and would skip every contrast check.
- */
+/** No violations, and no contrast left unchecked, once transitions have ended. */
 async function expectNoViolations(page: Page) {
 	await settle(page);
 	// Colours are measured where they settle, not halfway through a transition (a cancelled
@@ -27,9 +23,6 @@ async function expectNoViolations(page: Page) {
 				.map((animation) => animation.finished.catch(() => {}))
 		)
 	);
-	await page.evaluate(() =>
-		document.querySelector<HTMLElement>('.frame')?.style.setProperty('display', 'none')
-	);
 	const { violations, incomplete } = await new AxeBuilder({ page })
 		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
 		.analyze();
@@ -40,6 +33,19 @@ async function expectNoViolations(page: Page) {
 				`${v.id}: ${v.nodes.map((n) => `${n.target.join(' ')} (${n.any[0]?.message ?? n.failureSummary})`).join(', ')}`
 		)
 	).toEqual([]);
+}
+
+// Axe includes inert controls behind opaque native dialogs in the background
+// of each line of text. Keep the dialog in place and measure its own paper.
+// Library and Settings each have a separate full-page check.
+async function checkConfirmation(page: Page) {
+	const question = page.getByRole('alertdialog');
+	await question.evaluate((dialog) => {
+		dialog.style.visibility = 'visible';
+		document.body.style.visibility = 'hidden';
+	});
+	await expect(question).toBeVisible();
+	await expectNoViolations(page);
 }
 
 for (const theme of THEMES) {
@@ -81,9 +87,55 @@ for (const theme of THEMES) {
 			await expectNoViolations(page);
 		});
 
+		test('Reading speed', async ({ page }) => {
+			const id = await addBook(page, 'Pride and Prejudice', 'Jane Austen', PRIDE);
+			await page.goto(`/book/${id}`);
+			await page.getByRole('button', { name: /^Reading speed/ }).click();
+			await expect(page.getByRole('dialog', { name: 'Reading speed' })).toBeVisible();
+			await expectNoViolations(page);
+		});
+
+		test('Sleep timer, off and running', async ({ page }) => {
+			const id = await addBook(page, 'Pride and Prejudice', 'Jane Austen', PRIDE);
+			await page.goto(`/book/${id}`);
+			const timer = page.getByRole('button', { name: /^Sleep timer/ });
+			await timer.click();
+			const sheet = page.getByRole('dialog', { name: 'Sleep timer' });
+			await expect(sheet).toBeVisible();
+			await expectNoViolations(page);
+			await sheet.getByRole('button', { name: '30 min' }).click();
+			await timer.click();
+			await expect(sheet.getByRole('button', { name: 'Turn off' })).toBeVisible();
+			await expectNoViolations(page);
+		});
+
 		test('Settings', async ({ page }) => {
 			await page.goto('/settings');
 			await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+			await expectNoViolations(page);
+		});
+
+		test('library and device removal confirmations', async ({ page }) => {
+			const title = `Pride and Prejudice (${theme} edition)`;
+			await addBook(page, title, 'Jane Austen', PRIDE);
+			await page.goto('/');
+			await page.getByRole('button', { name: `Remove ${title}`, exact: true }).click();
+			const question = page.getByRole('alertdialog');
+			await expect(question).toHaveAccessibleDescription(
+				/every\sdevice.*Pride and Prejudice.*Jane Austen/
+			);
+			await checkConfirmation(page);
+			await page.goto('/settings');
+			await page.getByRole('button', { name: 'Remove offline copies' }).click();
+			await expect(question).toHaveAccessibleDescription(/this device only/);
+			await checkConfirmation(page);
+		});
+
+		test('Unlock and missing passcode', async ({ page }) => {
+			await page.goto(`${lockedURL()}/unlock`);
+			await expectNoViolations(page);
+			await page.getByRole('button', { name: 'Unlock' }).click();
+			await expect(page.getByRole('alert')).toContainText('Enter your passcode');
 			await expectNoViolations(page);
 		});
 

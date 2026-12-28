@@ -1,20 +1,24 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
-	/** A large dashed target that opens the file chooser; hands over one file. */
+	/** The whole label opens the file chooser and hands over one file. */
 	let {
 		label,
+		children,
 		onpick,
 		...rest
 	}: Omit<HTMLInputAttributes, 'type' | 'onchange'> & {
 		label: string;
+		readonly children?: Snippet;
 		onpick: (file: File) => void;
 	} = $props();
 </script>
 
-<label class="file">
+<label class="file" class:illustrated={!!children}>
 	<input
 		type="file"
+		aria-label={children ? label : undefined}
 		onchange={(event) => {
 			const file = event.currentTarget.files?.[0];
 			event.currentTarget.value = '';
@@ -22,7 +26,7 @@
 		}}
 		{...rest}
 	/>
-	<span>{label}</span>
+	{#if children}{@render children()}{:else}<span>{label}</span>{/if}
 </label>
 
 <style>
@@ -42,6 +46,16 @@
 		outline-offset: var(--focus-offset);
 	}
 
+	.illustrated {
+		border-style: solid;
+	}
+
+	@media (hover: hover) {
+		.illustrated:hover:not(:has(input:disabled)) {
+			background: var(--color-paper-sunken);
+		}
+	}
+
 	.file:has(input:disabled) {
 		opacity: var(--opacity-disabled);
 		cursor: default;
@@ -50,6 +64,8 @@
 	input {
 		position: absolute;
 		inset: 0;
+		width: 100%;
+		height: 100%;
 		opacity: 0;
 		cursor: inherit;
 	}

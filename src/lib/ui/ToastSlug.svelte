@@ -44,6 +44,11 @@
 	}
 
 	/* Buttons are drawn for paper; on ink they take the slug's colours. */
+	.toast :global(.button.text) {
+		font-family: var(--font-reading);
+		font-weight: var(--weight-regular);
+	}
+
 	/* Doubled class: must beat the button's own hover rule, which has the same weight otherwise. */
 	.toast :global(.button.button:is(*, :hover, :focus-visible)) {
 		flex: none;

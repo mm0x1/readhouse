@@ -20,12 +20,15 @@ export const session = {
 		if (current?.book.id === book.id && current.passageChars === chapter.passageChars) {
 			return current;
 		}
+		current?.saveNow();
 		current?.destroy();
 		current = new Player(book, start, chapter);
 		return current;
 	},
 
-	close(): void {
+	/** The book has been deleted. Never write a final position to a missing book. */
+	forget(id: string): void {
+		if (current?.book.id !== id) return;
 		current?.destroy();
 		current = null;
 	}

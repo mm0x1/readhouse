@@ -15,6 +15,7 @@
 	let status = $state<Preparation | null>(null);
 	let loaded = $state(false);
 	let busy = $state(false);
+	let problem = $state('');
 	/** Contents is on the page twice (phone sheet, desktop sidebar); only the visible one asks. */
 	let root: HTMLElement | undefined = $state();
 	const visible = () =>
@@ -59,6 +60,7 @@
 	});
 
 	async function act(action: 'start' | 'continue' | 'stop' | 'forget') {
+		problem = '';
 		busy = true;
 		try {
 			const before = status?.passageChars;
@@ -67,8 +69,7 @@
 			if (action === 'start' || action === 'forget' || before !== status?.passageChars) onchange();
 			if (status?.state === 'preparing') setTimeout(wakeAfterAction, POLL_MS);
 		} catch (error) {
-			const reason = error instanceof Error ? ` ${error.message}` : '';
-			toasts.show(`That didn’t work.${reason}`, { problem: true });
+			problem = error instanceof Error ? error.message : 'Check the connection and try again.';
 		} finally {
 			busy = false;
 		}
@@ -80,15 +81,12 @@
 			: 'AllTalk’s default voice';
 </script>
 
-<section class={['whole', loaded && 'loaded']} aria-label="Audiobook" bind:this={root}>
+<section class="whole" aria-label="Audiobook" bind:this={root}>
 	{#if loaded}
 		{#if !status}
-			<p class="note">
-				Record the whole book now with today&rsquo;s voice settings, so it plays even with AllTalk
-				off.
-			</p>
-			<Button variant="outline" icon="save" disabled={busy} onclick={() => act('start')}>
-				Make the audiobook
+			<Button class="make" disabled={busy} onclick={() => act('start')}>
+				<span class="record" aria-hidden="true"></span>
+				<span>Make the audiobook<small>Listen with AllTalk off.</small></span>
 			</Button>
 		{:else if status.state === 'preparing'}
 			<p class="note" role="status">
@@ -122,22 +120,71 @@
 				<Button variant="text" disabled={busy} onclick={() => act('forget')}>Forget</Button>
 			</div>
 		{/if}
+		{#if problem}<p role="alert">{problem}</p>{/if}
+	{:else}
+		<p class="note">Checking audiobook…</p>
 	{/if}
 </section>
 
 <style>
 	.whole {
-		/* Never zero-sized, so the observer sees it appear before anything has loaded. */
-		min-height: 1px;
+		flex: none;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-2);
-		justify-items: start;
+		padding-block: var(--space-3) var(--space-1);
+		border-top: var(--border-double) double var(--color-rule);
+		overflow-wrap: anywhere;
 	}
 
-	.loaded {
-		margin-bottom: var(--space-4);
-		padding-bottom: var(--space-4);
-		border-bottom: var(--border-thin) solid var(--color-rule-soft);
+	.whole :global(.make) {
+		justify-content: start;
+		gap: var(--space-3);
+		text-align: start;
+		padding: var(--space-1);
+	}
+
+	.record {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: var(--tap-min);
+		aspect-ratio: 1;
+		border: var(--border-thin) solid var(--color-ink-faint);
+		border-radius: var(--radius-round);
+		background: var(--reader-vinyl);
+	}
+
+	.record::after {
+		content: '';
+		width: var(--space-1);
+		aspect-ratio: 1;
+		background: var(--color-record-ink);
+		border-radius: var(--radius-round);
+	}
+
+	small {
+		display: block;
+		font: var(--weight-regular) var(--text-m) / var(--leading-ui) var(--font-reading);
+		color: var(--color-ink-muted);
+	}
+
+	@container (max-width: 16rem) {
+		.whole {
+			padding-block: var(--space-1);
+		}
+
+		.whole :global(.make),
+		small {
+			font-size: var(--text-control-small);
+		}
+		.record {
+			width: var(--space-6);
+		}
+	}
+
+	[role='alert'] {
+		color: var(--color-danger);
 	}
 
 	.whole :global(.progress) {

@@ -2,38 +2,47 @@
  * Readhouse design tokens: the only place raw values live. Components use these variables and
  * nothing else (stylelint enforces it), so a change here reaches the whole app.
  *
- * Visual identity: "Engraved". Two inks, like a banknote or a 19th-century plate: ink-blue on
- * pale paper; reversed for dark (bone on navy); a sepia engraving as the third theme. Every
- * text colour passes WCAG AA on every paper colour of its theme.
- *
- * When a theme's ink or paper changes, regenerate the dithered assets (scripts/dither-assets.sh).
+ * Frontispiece. See DESIGN.md for the paper, type and motion rules.
  */
 
 :root {
+	/* The theme samples use these same pairs, regardless of the selected paper. */
+	--paper-light: #fbf7ec;
+	--ink-light: #22355a;
+	--paper-dark: #1b2232;
+	--ink-dark: #e6dfcf;
+	--paper-sepia: #efe5d0;
+	--ink-sepia: #4a2f1b;
+
 	/* Colour: paper and ink. */
-	--color-paper: #e7eef0;
-	--color-paper-raised: #eef3f5;
-	--color-paper-sunken: #dbe5e9;
-	--color-ink: #22355a;
+	--color-paper: var(--paper-light);
+	--color-paper-raised: #fffaf1;
+	--color-paper-sunken: #f0ebdf;
+	--color-ink: var(--ink-light);
 	--color-ink-muted: #3d5277;
 	--color-ink-faint: #52668a;
 	--color-rule: #22355a;
-	--color-rule-soft: #b9c6d4;
+	--color-rule-soft: #c1bfb6;
 	--color-accent: #22355a;
-	--color-accent-ink: #e7eef0;
+	--color-accent-ink: var(--color-paper);
 	--color-highlight: #22355a;
-	--color-highlight-ink: #e7eef0;
-	--color-highlight-soft: #cfdbe3;
+	--color-highlight-ink: var(--color-paper);
+	--color-highlight-soft: #ede3cf;
 	--color-danger: #9a2a1f;
 	--color-focus: #22355a;
 	--color-scrim: rgb(14 22 38 / 0.5);
+	/* Oxblood marks the current book and the reader's place. */
+	--color-mark: #a23a29;
+	--color-record-label: #a23a29;
+	--color-record-ink: #fbf7ec;
 	--dither-band: url('/dither/band-light.png');
 	/* The foot of a cover for a book without one. */
 	--dither-cover: url('/dither/cover-light.png');
 
-	/* Type: EB Garamond throughout, self-hosted (see +layout.svelte). */
+	/* Self-hosted reading and control faces (see +layout.svelte). */
 	--font-reading: 'EB Garamond Variable', 'EB Garamond Fallback', Georgia, serif;
 	--font-ui: 'EB Garamond Variable', 'EB Garamond Fallback', Georgia, serif;
+	--font-controls: 'Red Hat Display Variable', system-ui, sans-serif;
 	/* EB Garamond has a small x-height: the smallest steps sit above the usual floor. */
 	--text-xs: 0.9375rem;
 	--text-s: 1.0625rem;
@@ -43,6 +52,8 @@
 	--text-2xl: 2.125rem;
 	--text-reading: 1.25rem;
 	--text-initial: 4rem;
+	--text-control-small: 1rem;
+	--text-display: clamp(2rem, 9.5vw, 2.875rem);
 	--leading-tight: 1.15;
 	--leading-ui: 1.35;
 	--leading-reading: 1.6;
@@ -80,14 +91,6 @@
 	--opacity-disabled: 0.45;
 	--shadow-raised: 0 1px 0 rgb(34 53 90 / 0.12);
 	--shadow-overlay: 0 12px 48px rgb(14 22 38 / 0.28);
-	/* Paper outside the frame and between its two rules. */
-	--shadow-frame-mask:
-		0 0 0 100vmax var(--color-paper),
-		inset 0 0 0 calc(var(--frame-inner) - var(--frame-outer)) var(--color-paper);
-
-	/* The ruled frame around every page. */
-	--frame-outer: 0.5rem;
-	--frame-inner: 0.75rem;
 	--band-height: 4rem;
 
 	/* Motion. */
@@ -98,7 +101,8 @@
 	--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 
 	/* Layout. */
-	--tap-min: 2.75rem;
+	--tap-min: max(44px, 2.75rem);
+	--mini-line-height: max(var(--tap-min), var(--space-7));
 	--control-mark: 1.25rem;
 	--form-narrow: 20rem;
 	--sheet-width: 32rem;
@@ -113,19 +117,108 @@
 	--safe-top: env(safe-area-inset-top, 0px);
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--layer-player: 10;
-	--layer-frame: 20;
 	--layer-overlay: 30;
 
 	color-scheme: light;
 }
 
+/* Shared artwork, controls and typography. */
+:root {
+	--library-entry: 1.5rem;
+	--section-leader: radial-gradient(circle, var(--color-ink-faint) 1px, transparent 1px);
+	--file-books: 3.5rem;
+	--add-width: 8rem;
+	--writing-lines: 0 1lh var(--color-rule-soft), 0 2lh var(--color-rule-soft);
+	--tracking-title: -0.035em;
+	--tracking-status: 0.14em;
+	--weight-display: 550;
+	--page-inset: clamp(var(--space-4), 5vw, var(--space-7));
+	--library-record: min(33vw, clamp(5rem, 14.5dvh, 10rem));
+	--library-record-wide: clamp(9rem, 25dvh, 13rem);
+	/* A square sleeve with 59% of the record showing. */
+	--library-album-ratio: 1.59;
+	--library-monogram-inset: max(var(--space-3), 10%);
+	--library-button: 10rem;
+	--engraving-blend: multiply;
+	--engraving-filter: none;
+	--bookmark-ribbon:
+		linear-gradient(
+			90deg,
+			transparent 12%,
+			#fff6 13% 17%,
+			transparent 18% 82%,
+			#fff6 83% 87%,
+			transparent 88%
+		),
+		var(--color-mark);
+	--record-surface:
+		repeating-radial-gradient(transparent 0 1px, #ffffff20 1.25px, transparent 2px),
+		conic-gradient(
+			from 35deg,
+			#101b34,
+			#435473 16%,
+			#0f182e 30%,
+			#14203c 50%,
+			#465778 66%,
+			#101b34 80%
+		);
+	--library-label:
+		radial-gradient(circle, #101b34 0 6%, var(--color-record-ink) 7% 9%, transparent 10%),
+		linear-gradient(
+			165deg,
+			var(--color-record-label) 0 70%,
+			var(--color-record-ink) 71% 73%,
+			var(--color-record-label) 74%
+		);
+	--library-label-size: 40%;
+	--library-shadow: 0 3px 6px #111a2a26, 0 1px 1px #111a2a33;
+	--duration-record: 480ms;
+}
+
+:root:where(:has(.unlock)) {
+	--unlock-record: min(42vw, clamp(5rem, 21dvh, 12rem));
+}
+
+:root:where(:has(.error-page)) {
+	--error-shelf: clamp(9rem, 33dvh, 20rem);
+	/* Place the branch on the top book in the 272 × 169 illustration. */
+	--error-cardinal: 40.5%;
+	--error-perch: auto auto 38% 7.8%;
+}
+
+/* Sample books keep their own paper and ink in every theme. */
+:root:where(:has(.settings)) {
+	--sample-width: 3.5rem;
+	--sample-cardinal: clamp(3rem, 21vw, 6rem);
+	--sample-small: 1.1875rem;
+	--sample-large: 1.5rem;
+}
+
+:root:where(:has(.reader)) {
+	--reader-inset: clamp(var(--space-4), 6vw, var(--space-6));
+	--reader-mark: 2.5rem;
+	--reader-title: clamp(1.75rem, 9vw, 2.5rem);
+	--reader-record: clamp(3.25rem, 15.5vw, 4rem);
+	--reader-vinyl:
+		radial-gradient(
+			circle,
+			var(--color-record-label) 0 38%,
+			var(--color-record-ink) 39% 40%,
+			transparent 41%
+		),
+		var(--record-surface);
+}
+
 /* Dark: the same plate printed in bone on navy. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme='light']):not([data-theme='sepia']) {
-		--color-paper: #1b2232;
+		--color-mark: #f3a18c;
+		--engraving-blend: screen;
+		--engraving-filter: invert(1) sepia(0.35);
+		--color-paper: var(--paper-dark);
 		--color-paper-raised: #232b3e;
 		--color-paper-sunken: #151b28;
-		--color-ink: #e6dfcf;
+		--color-ink: var(--ink-dark);
 		--color-ink-muted: #c4bcaa;
 		--color-ink-faint: #9f9786;
 		--color-rule: #e6dfcf;
@@ -142,16 +235,18 @@
 		--shadow-overlay: 0 12px 48px rgb(0 0 0 / 0.55);
 		--dither-band: url('/dither/band-dark.png');
 		--dither-cover: url('/dither/cover-dark.png');
-		--dither-cover: url('/dither/cover-dark.png');
 		color-scheme: dark;
 	}
 }
 
 :root[data-theme='dark'] {
-	--color-paper: #1b2232;
+	--color-mark: #f3a18c;
+	--engraving-blend: screen;
+	--engraving-filter: invert(1) sepia(0.35);
+	--color-paper: var(--paper-dark);
 	--color-paper-raised: #232b3e;
 	--color-paper-sunken: #151b28;
-	--color-ink: #e6dfcf;
+	--color-ink: var(--ink-dark);
 	--color-ink-muted: #c4bcaa;
 	--color-ink-faint: #9f9786;
 	--color-rule: #e6dfcf;
@@ -192,10 +287,10 @@
 
 /* Sepia: the same plate in brown ink on warm paper. */
 :root[data-theme='sepia'] {
-	--color-paper: #efe5d0;
+	--color-paper: var(--paper-sepia);
 	--color-paper-raised: #f5ecda;
 	--color-paper-sunken: #e3d6bb;
-	--color-ink: #4a2f1b;
+	--color-ink: var(--ink-sepia);
 	--color-ink-muted: #654530;
 	--color-ink-faint: #74543a;
 	--color-rule: #4a2f1b;

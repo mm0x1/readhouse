@@ -1,8 +1,17 @@
 import type { BookSummary } from '#lib/library.js';
 
-/** Where the reader is in a book, in words: "Chapter 3 of 12" or "12 chapters, not begun". */
-export function placeInBook(book: BookSummary): string {
-	if (book.progress) return `Chapter ${book.progress.chapter + 1} of ${book.chapterCount}`;
-	const chapters = `${book.chapterCount} ${book.chapterCount === 1 ? 'chapter' : 'chapters'}`;
-	return `${chapters}, not begun`;
+/** Prefer the live chapter, since a playing book may move ahead of its last save. */
+export function placeInBook(
+	book: BookSummary,
+	{
+		chapter = book.progress?.chapter,
+		compact = false
+	}: {
+		readonly chapter?: number;
+		readonly compact?: boolean;
+	} = {}
+): string {
+	if (chapter !== undefined)
+		return `${compact ? 'Ch.' : 'Chapter'} ${chapter + 1} of ${book.chapterCount}`;
+	return `Unread \u00b7 ${book.chapterCount} ${book.chapterCount === 1 ? 'chapter' : 'chapters'}`;
 }

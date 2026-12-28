@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { api } from '#lib/client/api.js';
@@ -10,14 +9,6 @@
 		type StorageUse
 	} from '#lib/client/offline.js';
 	import {
-		applyTextSize,
-		readTextSize,
-		TEXT_SIZES,
-		textSizeLabel,
-		type TextSize
-	} from '#lib/design/text-size.js';
-	import { applyTheme, readTheme, THEMES, type Theme } from '#lib/design/theme.js';
-	import {
 		AHEAD_MAX,
 		AHEAD_MIN,
 		DEFAULT_BUFFER,
@@ -25,7 +16,6 @@
 		writeBuffer,
 		type BufferSettings
 	} from '#lib/reader/buffer.js';
-	import { readShowProgress, writeShowProgress } from '#lib/reader/progress.js';
 	import { LANGUAGES, NARRATOR_AVAILABLE, type VoiceSettings } from '#lib/settings.js';
 	import { PASSAGE_MAX_CHARS, PASSAGE_MIN_CHARS, speechSeconds } from '#lib/text/passages.js';
 	import type { EngineSummary, ServerStatus } from '#lib/status.js';
@@ -34,27 +24,30 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Confirm from '#lib/ui/Confirm.svelte';
-	import Radio from '#lib/ui/Radio.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Slider from '#lib/ui/Slider.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 	import { toasts } from '#lib/ui/toasts.svelte.js';
+	import ReadingPreferences from './ReadingPreferences.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	// A working copy of the saved settings; saved explicitly.
 	// svelte-ignore state_referenced_locally
-	let voice = $state<VoiceSettings>({ ...data.voice });
+	const voice = $state<VoiceSettings>({ ...data.voice });
 	let status = $state<ServerStatus | null>(null);
 	let statusError = $state(false);
 	let saving = $state(false);
-	let saved = $state(false);
+	let lastSave = $state<VoiceSettings | null>(null);
+	const changed = $derived.by(() => {
+		const baseline = lastSave ?? data.voice;
+		return (Object.keys(baseline) as (keyof VoiceSettings)[]).some(
+			(key) => voice[key] !== baseline[key]
+		);
+	});
 	let problem = $state<string | null>(null);
-	let theme = $state<Theme>('system');
-	let textSize = $state<TextSize>('medium');
 	let buffer = $state<BufferSettings>(DEFAULT_BUFFER);
-	let showProgress = $state(true);
 	let canSave = $state(false);
 	let storage = $state<StorageUse | null>(null);
 	let clearOpen = $state(false);
@@ -131,28 +124,30 @@
 	const rvcVoices = $derived(status?.alltalk.rvcVoices ?? []);
 
 	onMount(() => {
-		theme = readTheme();
-		textSize = readTextSize();
 		buffer = readBuffer();
-		showProgress = readShowProgress();
 		canSave = offlineAvailable();
 		if (canSave) void refreshStorage();
 		const controller = new AbortController();
-		api
-			.status(controller.signal)
-			.then((result) => (status = result))
-			.catch(() => (statusError = true));
+		void checkStatus(controller.signal);
 		return () => controller.abort();
 	});
+
+	async function checkStatus(signal?: AbortSignal) {
+		status = null;
+		statusError = false;
+		try {
+			status = await api.status(signal);
+		} catch {
+			statusError = true;
+		}
+	}
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		saving = true;
-		saved = false;
 		problem = null;
 		try {
-			voice = await api.saveVoice(voice);
-			saved = true;
+			lastSave = await api.saveVoice(voice);
 		} catch (error) {
 			problem = error instanceof Error ? error.message : 'Could not save.';
 		} finally {
@@ -190,97 +185,31 @@
 	<title>Settings &middot; Readhouse</title>
 </svelte:head>
 
-<header class="top">
-	<Button href={resolve('/')} icon="back" aria-label="Library" />
-	<h1>Settings</h1>
-</header>
-
 <main class="settings">
-	<section aria-labelledby="server-heading">
-		<h2 id="server-heading">AllTalk</h2>
-		{#if status?.alltalk.reachable}
-			<p class="state ok">
-				{status.alltalk.ready
-					? 'Connected'
-					: 'Connected, still loading its voice engine'}{#if engine?.model}
-					&nbsp;&middot; {engine.model}{/if}
-			</p>
-		{:else if status || statusError}
-			<p class="state problem">
-				Readhouse can&rsquo;t reach AllTalk. Check that it&rsquo;s running and that
-				<code>ALLTALK_URL</code> points at it.
-			</p>
-		{:else}
-			<p class="state"><Spinner /> Checking AllTalk</p>
-		{/if}
-		{#if engine && engine.models.length > 1}
-			<Select
-				id="model"
-				label="Model"
-				value={loadingModel ?? engine.model ?? ''}
-				disabled={loadingModel !== null}
-				onchange={(event) => chooseModel(event.currentTarget.value)}
-			>
-				{#each engine.models as model (model)}
-					<option value={model}>{model}</option>
-				{/each}
-			</Select>
-			{#if loadingModel}
-				<p class="state" role="status"><Spinner /> AllTalk is loading {loadingModel}</p>
-			{:else}
-				<p class="note">Applies at once, for every device. Audio made with each model is kept.</p>
-			{/if}
-		{/if}
-		{#if engine && (engine.lowVram.capable || (engine.deepSpeed.capable && engine.deepSpeed.available))}
-			<details class="advanced">
-				<summary>Advanced</summary>
-				{#if engine.lowVram.capable}
-					<Checkbox
-						id="low-vram"
-						label="Low VRAM mode"
-						hint="Keeps the model in system memory and moves it to the graphics card only to speak. For cards with little memory; each passage starts a little later."
-						checked={engine.lowVram.enabled}
-						onchange={(event) => setMode({ lowVram: event.currentTarget.checked })}
-					/>
-				{/if}
-				{#if engine.deepSpeed.capable && engine.deepSpeed.available}
-					<Checkbox
-						id="deepspeed"
-						label="DeepSpeed"
-						hint="Faster speech on NVIDIA cards with DeepSpeed installed."
-						checked={engine.deepSpeed.enabled}
-						onchange={(event) => setMode({ deepSpeed: event.currentTarget.checked })}
-					/>
-				{/if}
-			</details>
-		{/if}
-		<p class="note">
-			If AllTalk is busy preparing passages nobody will hear, this tells it to stop.
-		</p>
-		<Button
-			variant="outline"
-			onclick={async () => {
-				try {
-					await api.stopSpeech();
-					toasts.show('AllTalk stopped preparing audio.');
-				} catch (error) {
-					const reason = error instanceof Error ? ` ${error.message}` : '';
-					toasts.show(`AllTalk couldn\u2019t be stopped.${reason}`, { problem: true });
-				}
-			}}>Stop preparing audio</Button
-		>
+	<header>
+		<h1>Settings</h1>
+		<Button href={resolve('/')} icon="back">Library</Button>
+	</header>
+
+	<nav aria-label="Settings sections">
+		<a href="#reading">Reading</a><span class="leader"></span>
+		<a href="#voice-settings">Voice</a><span class="leader"></span>
+		<a href="#playback">Playback</a><span class="leader"></span>
+		<a href="#alltalk">AllTalk</a>
+	</nav>
+
+	<section id="reading" aria-labelledby="appearance-heading">
+		{@render heading('appearance-heading', 'Reading', 'This device')}
+		<ReadingPreferences />
 	</section>
 
-	<form onsubmit={save} aria-labelledby="voice-heading">
-		<h2 id="voice-heading">Voice</h2>
+	<form id="voice-settings" onsubmit={save} aria-labelledby="voice-heading">
+		{@render heading('voice-heading', 'Voice & language', 'All devices')}
 
-		<Select id="voice" label="Voice" bind:value={voice.voice}>
-			<option value="">AllTalk&rsquo;s default</option>
-			{#each voices as name (name)}
-				<option value={name}>{voiceLabel(name)}</option>
-			{/each}
-		</Select>
-		{@render hear(voice.voice, voice.rvcVoice, voice.rvcPitch)}
+		{#if statusError || status?.alltalk.reachable === false}
+			<p class="problem">Voice previews are unavailable. <a href="#alltalk">Check AllTalk</a></p>
+		{/if}
+		{@render voicePicker('voice', voice.rvcVoice, voice.rvcPitch)}
 
 		<Select id="language" label="Language" bind:value={voice.language}>
 			{#each LANGUAGES as code (code)}
@@ -299,8 +228,8 @@
 			{#snippet after()}{`Up to ${voice.passageChars} characters, about ${speechSeconds(voice.passageChars)} s of speech`}{/snippet}
 		</Slider>
 		<p class="note">
-			How much AllTalk reads at a time. Shorter starts sooner and keeps waits short; longer sounds
-			smoother. Short lines of dialogue are read together, long paragraphs in parts.
+			Shorter passages start sooner. Longer ones sound smoother. AllTalk groups short lines of
+			dialogue and splits long paragraphs.
 		</p>
 
 		{#if NARRATOR_AVAILABLE}
@@ -314,13 +243,7 @@
 			</Checkbox>
 
 			{#if voice.narratorEnabled}
-				<Select id="narrator-voice" label="Narrator voice" bind:value={voice.narratorVoice}>
-					<option value="">AllTalk&rsquo;s default</option>
-					{#each voices as name (name)}
-						<option value={name}>{voiceLabel(name)}</option>
-					{/each}
-				</Select>
-				{@render hear(voice.narratorVoice, voice.rvcNarratorVoice, voice.rvcNarratorPitch)}
+				{@render voicePicker('narratorVoice', voice.rvcNarratorVoice, voice.rvcNarratorPitch)}
 				<Select id="unquoted" label="Text outside quotes is read by" bind:value={voice.unquotedIs}>
 					<option value="narrator">the narrator</option>
 					<option value="character">the main voice</option>
@@ -413,60 +336,26 @@
 		{/if}
 
 		<p class="note">
-			Voice changes apply to passages read from now on. Audio already prepared is kept for when you
-			switch back.
+			New passages use the saved voice. You can switch back to audio you’ve already prepared.
 		</p>
 		<div class="actions">
 			<Button type="submit" variant="primary" disabled={saving}>Save voice</Button>
-			{#if saved}<span role="status">Saved.</span>{/if}
-			{#if problem}<span class="problem" role="alert">{problem}</span>{/if}
+			{#if problem}
+				<span class="problem" role="alert">{problem}</span>
+			{:else}
+				<span role="status"
+					>{saving ? 'Saving…' : changed ? 'Unsaved changes' : lastSave ? 'Saved.' : ''}</span
+				>
+			{/if}
 		</div>
 	</form>
 
-	<section aria-labelledby="appearance-heading">
-		<h2 id="appearance-heading">On this device</h2>
-		<fieldset class="themes">
-			<legend>Theme</legend>
-			{#each THEMES as option (option)}
-				<Radio
-					name="theme"
-					value={option}
-					label={option === 'system' ? 'Match device' : option[0].toUpperCase() + option.slice(1)}
-					checked={theme === option}
-					onchange={() => {
-						theme = option;
-						applyTheme(option);
-					}}
-				/>
-			{/each}
-		</fieldset>
-		<fieldset class="themes">
-			<legend>Text size</legend>
-			{#each TEXT_SIZES as option (option)}
-				<Radio
-					name="text-size"
-					value={option}
-					label={textSizeLabel(option)}
-					checked={textSize === option}
-					onchange={() => {
-						textSize = option;
-						applyTextSize(option);
-					}}
-				/>
-			{/each}
-			<p class="sample" aria-hidden="true">It is a truth universally acknowledged&hellip;</p>
-		</fieldset>
-		<Checkbox
-			id="show-progress"
-			label="Show how far into the book I am"
-			hint="The percentage and the line above the player. Off, nothing says how much is left."
-			bind:checked={() => showProgress, (show) => writeShowProgress((showProgress = show))}
-		/>
+	<section id="playback" aria-labelledby="playback-heading">
+		{@render heading('playback-heading', 'Playback', 'This device')}
 		<div class="buffer">
 			<h3>Preparing audio</h3>
 			<p class="note">
-				Passages are made ready while you listen. More helps a slow AllTalk keep up; fewer wastes
-				less work when you skip around.
+				Prepare more passages if the voice pauses often. Choose fewer if you tend to skip around.
 			</p>
 			<Slider
 				id="buffer-ahead"
@@ -492,10 +381,7 @@
 						: `${buffer.before} more ${buffer.before === 1 ? 'passage' : 'passages'}`}
 				{/snippet}
 			</Slider>
-			<p class="note">
-				Waiting for more at the start, and whenever the voice catches up, means one longer pause
-				instead of a stop before every passage.
-			</p>
+			<p class="note">Waiting a little longer at the start can reduce pauses as you listen.</p>
 		</div>
 		<div class="storage">
 			<h3>Offline listening</h3>
@@ -509,13 +395,22 @@
 				<Confirm
 					bind:open={clearOpen}
 					title="Remove offline copies?"
-					confirmLabel="Remove them"
+					confirmLabel="Remove copies"
+					cancelLabel="Keep copies"
 					onconfirm={async () => {
-						await clearOfflineData();
-						await refreshStorage();
+						try {
+							await clearOfflineData();
+							await refreshStorage();
+							toasts.show('Offline copies removed from this device.');
+						} catch {
+							toasts.show('Couldn’t remove all offline copies. Please try again.', {
+								problem: true
+							});
+						}
 					}}
 				>
-					Saved chapters and audio leave this device. Your books and places stay in the library.
+					This removes saved chapters and audio from <strong>this device only</strong>. Your books
+					and your place in each one stay in the library.
 				</Confirm>
 			{:else}
 				<p class="note">
@@ -528,139 +423,396 @@
 			<Button
 				variant="outline"
 				onclick={async () => {
+					session.player?.pause();
+					await session.player?.saved();
 					await clearOfflineData();
 					await api.lock();
-					await goto(resolve('/unlock'));
+					// Leave the document so the player, media controls and notices end here.
+					window.location.replace(resolve('/unlock'));
 				}}>Lock this device</Button
 			>
 		{/if}
 	</section>
-</main>
 
-<!-- A short sample of a voice, as AllTalk would say it (with its RVC voice, if any). -->
-{#snippet hear(name: string, rvcVoice: string, rvcPitch: number)}
-	{#if name}
+	<section id="alltalk" aria-labelledby="server-heading">
+		{@render heading('server-heading', 'AllTalk', 'All devices')}
+		{#if status?.alltalk.reachable}
+			<p class="state ok">
+				{status.alltalk.ready
+					? 'Connected'
+					: 'Connected, still loading its voice engine'}{#if engine?.model}
+					&nbsp;&middot; {engine.model}{/if}
+			</p>
+		{:else if status || statusError}
+			<p class="state problem">
+				Readhouse can&rsquo;t reach AllTalk. Check that it&rsquo;s running and that
+				<code>ALLTALK_URL</code> points at it.
+			</p>
+			<Button variant="outline" onclick={() => checkStatus()}>Retry connection</Button>
+		{:else}
+			<p class="state"><Spinner /> Checking AllTalk</p>
+		{/if}
+		{#if engine && engine.models.length > 1}
+			<Select
+				id="model"
+				label="Model"
+				value={loadingModel ?? engine.model ?? ''}
+				disabled={loadingModel !== null}
+				onchange={(event) => chooseModel(event.currentTarget.value)}
+			>
+				{#each engine.models as model (model)}
+					<option value={model}>{model}</option>
+				{/each}
+			</Select>
+			{#if loadingModel}
+				<p class="state" role="status"><Spinner /> AllTalk is loading {loadingModel}</p>
+			{:else}
+				<p class="note">
+					Changing the model takes effect immediately on all devices. Previous audio is kept.
+				</p>
+			{/if}
+		{/if}
+		{#if engine && (engine.lowVram.capable || (engine.deepSpeed.capable && engine.deepSpeed.available))}
+			<details class="advanced">
+				<summary>Advanced</summary>
+				{#if engine.lowVram.capable}
+					<Checkbox
+						id="low-vram"
+						label="Low VRAM mode"
+						hint="Use system memory when the graphics card has little room. Each passage starts a little later."
+						checked={engine.lowVram.enabled}
+						onchange={(event) => setMode({ lowVram: event.currentTarget.checked })}
+					/>
+				{/if}
+				{#if engine.deepSpeed.capable && engine.deepSpeed.available}
+					<Checkbox
+						id="deepspeed"
+						label="DeepSpeed"
+						hint="Faster speech on NVIDIA cards with DeepSpeed installed."
+						checked={engine.deepSpeed.enabled}
+						onchange={(event) => setMode({ deepSpeed: event.currentTarget.checked })}
+					/>
+				{/if}
+			</details>
+		{/if}
+		<p class="note">Cancel unfinished audio for passages you no longer need.</p>
 		<Button
 			variant="outline"
-			icon="play"
-			disabled={previewing !== null}
-			onclick={() => preview(name, rvcVoice, rvcPitch)}
+			onclick={async () => {
+				try {
+					await api.stopSpeech();
+					toasts.show('AllTalk stopped preparing audio.');
+				} catch (error) {
+					const reason = error instanceof Error ? ` ${error.message}` : '';
+					toasts.show(`AllTalk couldn\u2019t be stopped.${reason}`, { problem: true });
+				}
+			}}>Stop preparing audio</Button
 		>
-			{previewing === name ? 'Preparing\u2026' : 'Hear this voice'}
-		</Button>
-	{/if}
+	</section>
+</main>
+
+{#snippet heading(id: string, title: string, scope: string)}
+	<div class="heading">
+		<h2 {id}>{title}</h2>
+		<span class="leader"></span>
+		<span>{scope}</span>
+	</div>
+{/snippet}
+
+<!-- Keep preview beside its voice so changing the selection doesn't move Save. -->
+{#snippet voicePicker(key: 'voice' | 'narratorVoice', rvcVoice: string, rvcPitch: number)}
+	{@const name = voice[key]}
+	<div class="voice-picker">
+		<Select
+			id={key === 'voice' ? 'voice' : 'narrator-voice'}
+			label={key === 'voice' ? 'Voice' : 'Narrator voice'}
+			bind:value={voice[key]}
+			disabled={!status && !statusError}
+		>
+			<option value="">AllTalk&rsquo;s default</option>
+			{#if name && !voices.includes(name)}
+				<option value={name}>{voiceLabel(name)}</option>
+			{/if}
+			{#each voices as file (file)}
+				<option value={file}>{voiceLabel(file)}</option>
+			{/each}
+		</Select>
+		{#if name && voices.includes(name)}
+			{@const action = previewing === name ? 'Preparing\u2026' : 'Hear this voice'}
+			<Button
+				variant="outline"
+				icon={previewing === name ? undefined : 'play'}
+				aria-label={action}
+				title={action}
+				disabled={previewing !== null}
+				onclick={() => preview(name, rvcVoice, rvcPitch)}
+			>
+				{#if previewing === name}<Spinner />{/if}
+				<span>{action}</span>
+			</Button>
+		{/if}
+	</div>
 {/snippet}
 
 <style>
-	.top {
+	.settings {
+		container-type: inline-size;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+		max-width: calc(var(--measure) + 2 * var(--page-inset));
+		margin: auto;
+		padding: var(--safe-top) var(--page-inset) calc(var(--space-7) + var(--safe-bottom));
+		overflow-wrap: anywhere;
+	}
+
+	.settings:has(+ :global([data-mini-player])) {
+		padding-bottom: calc(var(--player-height) + var(--safe-bottom));
+	}
+
+	.settings:has(+ :global([data-mini-player])) :global(:focus) {
+		scroll-margin-bottom: calc(var(--player-height) + var(--safe-bottom));
+	}
+
+	header,
+	.heading,
+	nav {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
-		max-width: var(--measure);
-		margin: 0 auto;
-		padding: calc(var(--space-5) + var(--safe-top)) var(--space-5) var(--space-2);
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
+
+	header {
+		padding-block: var(--space-4);
+		border-bottom: var(--border-double) double var(--color-rule);
 	}
 
 	h1 {
-		font-family: var(--font-reading);
-		font-size: var(--text-xl);
+		font-weight: var(--weight-display);
+		line-height: var(--leading-tight);
+		letter-spacing: var(--tracking-title);
+		font-size: min(var(--text-display), 11vw);
 	}
 
-	.settings {
+	header :global(.button) {
+		font-size: var(--text-control-small);
+		padding: 0;
+	}
+
+	nav,
+	.heading span,
+	.actions {
+		font-family: var(--font-controls);
+		font-size: var(--text-control-small);
+		font-weight: var(--weight-medium);
+	}
+
+	nav {
+		border-bottom: var(--border-thin) solid var(--color-rule-soft);
+		gap: var(--space-2);
+	}
+
+	nav a {
 		display: grid;
-		gap: var(--space-6);
-		max-width: var(--measure);
-		margin: 0 auto;
-		padding: var(--space-2) var(--space-6) calc(var(--player-height) + var(--space-7));
+		place-items: center;
+		min-width: var(--tap-min);
+		min-height: var(--tap-min);
+		text-decoration: none;
+	}
+
+	nav a:is(:hover, :focus-visible) {
+		text-decoration: underline;
+	}
+
+	.leader {
+		flex: 1;
+		height: var(--space-1);
+		background-image: var(--section-leader);
+		background-position: left center;
+		background-size: var(--space-2) var(--space-1);
+	}
+
+	section,
+	form,
+	.buffer,
+	.storage {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-3);
 	}
 
 	section,
 	form {
-		display: grid;
-		gap: var(--space-3);
-		justify-items: start;
+		padding-block: var(--space-4) var(--space-5);
+		font-family: var(--font-controls);
 	}
 
-	h2 {
-		font-size: var(--text-l);
-		font-family: var(--font-reading);
+	section:not(#reading),
+	form {
+		border-top: var(--border-double) double var(--color-rule);
 	}
 
-	.state {
+	section :global(.button),
+	form :global(.button) {
+		justify-self: start;
+	}
+
+	.heading {
 		color: var(--color-ink-muted);
 	}
 
-	.ok {
+	.heading span {
+		white-space: nowrap;
+	}
+
+	h2,
+	h3 {
+		font-family: var(--font-reading);
 		color: var(--color-ink);
+		font-weight: var(--weight-medium);
+	}
+
+	h2 {
+		font-style: italic;
+		font-size: var(--text-xl);
+	}
+
+	h3 {
+		font-size: var(--text-l);
+	}
+
+	.settings :global(.field > label),
+	.settings :global(.check .label) {
+		font-size: var(--text-m);
+		letter-spacing: normal;
+		font-weight: var(--weight-bold);
+		text-transform: none;
+	}
+
+	.settings :global(.field) {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.settings :global(.field select) {
+		text-overflow: ellipsis;
+	}
+
+	.voice-picker {
+		display: flex;
+		align-items: end;
+		gap: var(--space-2);
+		container-type: inline-size;
+	}
+
+	.voice-picker :global(.field) {
+		min-width: 0;
+	}
+
+	.voice-picker :global(.button) {
+		flex: none;
+		min-width: var(--tap-min);
+		padding-inline: var(--space-2);
+	}
+
+	@container (max-width: 24rem) {
+		.voice-picker span {
+			display: none;
+		}
+	}
+
+	.settings :global(.after),
+	.state {
+		font-size: var(--text-control-small);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.note,
+	.settings :global(.hint) {
+		font-family: var(--font-reading);
+		color: var(--color-ink-muted);
+		font-size: var(--text-m);
 	}
 
 	.problem {
 		color: var(--color-danger);
 	}
 
-	.advanced {
+	.advanced,
+	.storage {
+		border-top: var(--border-thin) solid var(--color-rule-soft);
+	}
+
+	.advanced[open] {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
-		width: 100%;
 	}
 
 	summary {
 		min-height: var(--tap-min);
-		padding: var(--space-2) 0;
+		padding: var(--space-3) 0;
 		font-weight: var(--weight-medium);
 		cursor: pointer;
 	}
 
-	.note {
-		color: var(--color-ink-muted);
-		font-size: var(--text-s);
-	}
-
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-3);
 	}
 
-	.themes {
-		display: grid;
-		gap: var(--space-1);
-		margin: 0;
-		padding: 0;
-		border: none;
-	}
-
-	.buffer {
-		display: grid;
-		gap: var(--space-3);
-		margin-bottom: var(--space-4);
-	}
-
-	.sample {
-		margin: var(--space-2) 0 var(--space-4);
-		font-family: var(--font-reading);
-		font-size: var(--text-reading);
-		line-height: var(--leading-reading);
-	}
-
-	legend {
-		margin-bottom: var(--space-2);
-		padding: 0;
-		font-weight: var(--weight-medium);
+	.storage {
+		padding-top: var(--space-4);
 	}
 
 	code {
-		font-size: var(--text-s);
+		font-size: var(--text-control-small);
 	}
 
-	.storage {
-		display: grid;
-		gap: var(--space-2);
-		justify-items: start;
+	@media (max-height: 46rem) and (max-width: 63.99rem) {
+		header {
+			padding-block: var(--space-1);
+		}
 	}
 
-	h3 {
-		font-size: var(--text-m);
-		font-weight: var(--weight-bold);
+	@container (max-width: 20rem) {
+		nav .leader {
+			display: none;
+		}
+	}
+	@container (max-width: 16rem) {
+		nav {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			gap: 0;
+			text-align: center;
+		}
+	}
+
+	@media (min-width: 64rem) {
+		header {
+			grid-column: 1 / -1;
+			padding-block: var(--space-5);
+		}
+		nav {
+			display: none;
+		}
+		.settings {
+			max-width: var(--content-max);
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			column-gap: var(--space-8);
+		}
+
+		section,
+		form {
+			padding-block: var(--space-5) var(--space-6);
+			gap: var(--space-4);
+		}
+
+		form {
+			border-top: none;
+		}
 	}
 </style>

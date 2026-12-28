@@ -1,13 +1,21 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
-	/** One choice of several, as a round ballot mark; group several with the same `name`. */
-	let { label, ...rest }: Omit<HTMLInputAttributes, 'type'> & { label: string } = $props();
+	/** An optional visual sample can stand in for the ballot mark and label. */
+	let {
+		label,
+		children,
+		...rest
+	}: Omit<HTMLInputAttributes, 'type'> & {
+		readonly label: string;
+		readonly children?: Snippet;
+	} = $props();
 </script>
 
-<label class="choice">
-	<input type="radio" {...rest} />
-	<span>{label}</span>
+<label class="choice" class:sample={!!children}>
+	<input type="radio" aria-label={children ? label : undefined} {...rest} />
+	{#if children}{@render children()}{:else}<span>{label}</span>{/if}
 </label>
 
 <style>
@@ -45,6 +53,24 @@
 
 	input:checked::after {
 		transform: scale(1);
+	}
+
+	.sample {
+		position: relative;
+		justify-content: center;
+	}
+
+	.sample input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+	}
+
+	.sample:has(:focus-visible) {
+		outline: var(--focus-width) solid var(--color-focus);
+		outline-offset: var(--focus-offset);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

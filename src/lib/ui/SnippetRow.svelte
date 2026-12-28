@@ -3,7 +3,7 @@
 	import type { SearchPart } from '#lib/library.js';
 
 	/**
-	 * A place found in a book: where it is in spaced capitals, then a few words of its text with
+	 * A place found in a book: where it is in bold, then a few words of its text with
 	 * the words asked for marked. The text comes as plain parts, never markup.
 	 */
 	let {
@@ -36,13 +36,13 @@
 		border-radius: 0;
 		background: none;
 		text-align: start;
+		outline-offset: calc(-1 * var(--focus-width));
 		cursor: pointer;
 	}
 
 	.label {
-		font-size: var(--text-xs);
-		letter-spacing: var(--tracking-label);
-		text-transform: uppercase;
+		font: var(--weight-bold) var(--text-control-small) / var(--leading-ui) var(--font-controls);
+		overflow-wrap: anywhere;
 	}
 
 	.text {

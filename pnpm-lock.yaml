@@ -11,6 +11,9 @@ importers:
       '@fontsource-variable/eb-garamond':
         specifier: ^5.3.0
         version: 5.3.0
+      '@fontsource-variable/red-hat-display':
+        specifier: ^6.0.0
+        version: 6.0.0
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
@@ -363,6 +366,9 @@ packages:
 
   '@fontsource-variable/eb-garamond@5.3.0':
     resolution: {integrity: sha512-656OJsA9Vv24yhqRZFEzXnzS2AYgKdEILLgHJYLzzXndgcWFKfSXFqzbRI5/6Yk1Yt7UfWrUeppE5nRQPQMwlQ==}
+
+  '@fontsource-variable/red-hat-display@6.0.0':
+    resolution: {integrity: sha512-/pAZgne12UBDPEjBe2A/+/plhspjApwLV++QqpTYuC5Fq05bl0P9UJRU2IQB+s1yG3BtdFylMM5wVvFemxwWTw==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -2348,6 +2354,8 @@ snapshots:
       levn: 0.4.1
 
   '@fontsource-variable/eb-garamond@5.3.0': {}
+
+  '@fontsource-variable/red-hat-display@6.0.0': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

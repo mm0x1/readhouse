@@ -13,7 +13,7 @@
 	}: { title: string; level?: 1 | 2; children?: Snippet; action?: Snippet } = $props();
 </script>
 
-<div class="empty">
+<div class="empty" class:page={level === 1}>
 	<svelte:element this={`h${level}`} class="title">{title}</svelte:element>
 	{#if children}<p>{@render children()}</p>{/if}
 	{#if action}<div class="action">{@render action()}</div>{/if}
@@ -40,5 +40,27 @@
 
 	.action {
 		margin-top: var(--space-3);
+	}
+
+	.page {
+		margin-block: 0;
+		gap: var(--space-3);
+	}
+
+	.page .title {
+		font: var(--weight-display) var(--text-display) / var(--leading-tight) var(--font-reading);
+		letter-spacing: var(--tracking-title);
+	}
+
+	.page p {
+		max-width: var(--shelf-column-min);
+		font-size: var(--text-reading);
+	}
+
+	.page .action {
+		display: flex;
+		gap: var(--space-3);
+		flex-wrap: wrap;
+		justify-content: center;
 	}
 </style>

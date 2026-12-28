@@ -73,7 +73,6 @@ export class Player {
 	/** The passage length for this session; every chapter and request uses it. */
 	readonly passageChars: number;
 	#audio: HTMLAudioElement | null = null;
-	#unlocked = false;
 	#switching = false;
 	/** Position whose audio is loaded in the element, if any. */
 	#loaded: string | null = null;
@@ -102,15 +101,22 @@ export class Player {
 		return this.status === 'playing' || this.status === 'loading';
 	}
 
-	/** Starts or resumes. Call from a tap or key press: the first play must be a user gesture. */
-	play(): void {
-		const audio = this.#ensureAudio();
+	/** Start the audio element during the tap, even if the library still needs to load the book. */
+	static primeAudio(): HTMLAudioElement {
+		const audio = new Audio();
+		audio.src = SILENCE;
+		audio.play().catch(() => undefined);
+		return audio;
+	}
+
+	/** Starts or resumes from a gesture, or with the element primed by that gesture. */
+	play(primed?: HTMLAudioElement): void {
+		const audio = this.#ensureAudio(primed);
 		if (this.status === 'paused' && this.#loaded === key(this.position) && !audio.ended) {
 			this.status = 'playing';
 			audio.play().catch((error) => this.#fail(error));
 			return;
 		}
-		this.#unlock(audio);
 		void this.#start(this.position);
 	}
 
@@ -132,7 +138,7 @@ export class Player {
 		this.#generation++;
 		this.#abort();
 		if (autoplay) {
-			this.#unlock(this.#ensureAudio());
+			this.#ensureAudio();
 			void this.#start(position);
 			return;
 		}
@@ -240,7 +246,6 @@ export class Player {
 		this.#clearSleep();
 		this.#generation++;
 		this.#abort();
-		this.#save(true, true);
 		if (this.#audio) {
 			this.#audio.pause();
 			this.#audio.removeAttribute('src');
@@ -252,9 +257,9 @@ export class Player {
 
 	// --- internals --------------------------------------------------------------------------
 
-	#ensureAudio(): HTMLAudioElement {
+	#ensureAudio(primed?: HTMLAudioElement): HTMLAudioElement {
 		if (this.#audio) return this.#audio;
-		const audio = new Audio();
+		const audio = primed ?? Player.primeAudio();
 		audio.preload = 'auto';
 		audio.preservesPitch = true;
 		// Only while playing: a pause tapped just as a passage ends must not be undone by the
@@ -274,14 +279,6 @@ export class Player {
 		this.#audio = audio;
 		this.#setupMediaSession();
 		return audio;
-	}
-
-	/** iOS lets an element play later only if it first played during a user gesture. */
-	#unlock(audio: HTMLAudioElement): void {
-		if (this.#unlocked) return;
-		this.#unlocked = true;
-		audio.src = SILENCE;
-		audio.play().catch(() => undefined);
 	}
 
 	#abort(): void {

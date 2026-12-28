@@ -45,11 +45,9 @@
 		border-radius: var(--radius-s);
 		background: transparent;
 		color: inherit;
-		font-family: var(--font-ui);
+		font-family: var(--font-controls);
 		font-size: var(--text-m);
-		font-weight: var(--weight-medium);
-		font-variant-caps: all-small-caps;
-		letter-spacing: var(--tracking-display);
+		font-weight: var(--weight-bold);
 		text-decoration: none;
 		cursor: pointer;
 		touch-action: manipulation;
@@ -103,7 +101,6 @@
 	.text {
 		padding: 0 var(--space-1);
 		font-size: inherit;
-		font-weight: var(--weight-regular);
 		font-style: italic;
 		font-variant-caps: normal;
 		letter-spacing: normal;

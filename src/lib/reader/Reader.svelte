@@ -8,11 +8,12 @@
 	import ListRow from '#lib/ui/ListRow.svelte';
 	import Progress from '#lib/ui/Progress.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import ToastSlug from '#lib/ui/ToastSlug.svelte';
 	import { toasts } from '#lib/ui/toasts.svelte.js';
 	import FindInBook from './FindInBook.svelte';
 	import PlayerBar from './PlayerBar.svelte';
 	import PrepareBook from './PrepareBook.svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { afterNavigate, invalidateAll } from '$app/navigation';
 	import { passageForBlock } from '#lib/text/passages.js';
 	import { dropCapBlock } from './drop-cap.js';
 	import { textRange } from './text-range.js';
@@ -51,11 +52,27 @@
 	/** The paragraph that opens the chapter with a drop cap (see drop-cap.ts). */
 	const openingBlock = $derived(dropCapBlock(chapter.blocks));
 	let contentsOpen = $state(false);
+	let pastTitle = $state(false);
+	let topBar: HTMLElement;
+
+	/** Keep the chapter in view once the opening has moved behind the phone's header. */
+	function watchTitle(node: HTMLElement) {
+		const observer = new IntersectionObserver(
+			([entry]) => {
+				pastTitle = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+			},
+			{ rootMargin: `-${topBar.offsetHeight}px 0px 0px` }
+		);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}
+
 	let follow = $state(true);
 	let canSave = $state(false);
 	let saved = $state<ReadonlySet<number>>(new Set());
 	let saving = $state<{ index: number; done: number; total: number } | null>(null);
 	let saveController: AbortController | null = null;
+	let saveProblemId = $state<number>();
 	/** The button or link last focused by a click, which doesn't get to keep Space. */
 	let clicked: Element | null = null;
 
@@ -67,6 +84,10 @@
 
 	async function saveChapter(index: number) {
 		if (!player) return;
+		if (saveProblemId !== undefined) {
+			toasts.dismiss(saveProblemId);
+			saveProblemId = undefined;
+		}
 		saveController?.abort();
 		const controller = new AbortController();
 		saveController = controller;
@@ -83,7 +104,7 @@
 		} catch (error) {
 			if (!controller.signal.aborted) {
 				const reason = error instanceof Error ? ` ${error.message}` : '';
-				toasts.show(`${title} wasn\u2019t saved.${reason}`, {
+				saveProblemId = toasts.show(`${title} wasn\u2019t saved.${reason}`, {
 					problem: true,
 					action: { label: 'Try again', run: () => void saveChapter(index) }
 				});
@@ -99,6 +120,16 @@
 	/** The passage being read, on the page. */
 	const speaking = () => document.querySelector('article.page .speaking');
 
+	// Reopen a paused book at its saved passage after navigation resets the scroll position.
+	// Back, forward and anchors have their own destinations.
+	afterNavigate(({ type, to }) => {
+		if (type === 'popstate' || to?.url.hash || !position.passage || player?.active) return;
+		const passage = speaking();
+		void document.fonts.ready.then(() => {
+			if (passage?.isConnected && !player?.active) void centre(passage);
+		});
+	});
+
 	// Keep the passage being read in view, unless the reader has scrolled away. Smoothly, unless
 	// the device asks for reduced motion (an explicit `smooth` would override the CSS rule).
 	$effect(() => {
@@ -108,19 +139,23 @@
 		speaking()?.scrollIntoView({ block: 'center', behavior: still ? 'instant' : 'smooth' });
 	});
 
-	// In the desktop sidebar, keep the chapter being read in the middle of the list, once the
-	// book face has loaded (rows change height with it). Only the list scrolls, never the page.
-	$effect(() => {
-		void position.chapter;
-		const list = document.querySelector<HTMLElement>('.side-contents');
-		if (!list?.clientHeight) return;
-		void document.fonts.ready.then(() => {
-			const row = list.querySelector('[aria-current="true"]');
-			if (!row) return;
+	const currentChapter = $derived(position.chapter);
+
+	// Centre the index when it opens, changes chapter or gains space. Never scroll the page.
+	function centreChapter(list: HTMLOListElement) {
+		const index = currentChapter;
+		function centreRow() {
+			const row = list.children[index];
+			if (!row || !list.clientHeight) return;
 			const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
-			list.scrollTop += offset - (list.clientHeight - row.clientHeight) / 2;
-		});
-	});
+			list.scrollTop += offset - Math.max(0, (list.clientHeight - row.clientHeight) / 2);
+		}
+		const observer = new ResizeObserver(centreRow);
+		observer.observe(list);
+		if (list.children[index]) observer.observe(list.children[index]);
+		void document.fonts.ready.then(centreRow);
+		return () => observer.disconnect();
+	}
 
 	function stopFollowing() {
 		if (player?.active) follow = false;
@@ -220,15 +255,15 @@
 	 * short and keeps drifting. The whole chapter is laid out once; each paragraph then keeps its
 	 * real height (`contain-intrinsic-block-size: auto`), and the jump lands where it should.
 	 */
-	async function centre(block: HTMLElement) {
+	async function centre(block: Element) {
 		const frame = () => new Promise((done) => requestAnimationFrame(done));
 		layingOut = true;
 		await tick();
 		await frame();
+		// Scroll while the target is still laid out, including inline spans far off screen.
+		block.scrollIntoView({ block: 'center' });
 		await frame();
 		layingOut = false;
-		await tick();
-		block.scrollIntoView({ block: 'center' });
 	}
 
 	// The words found stay marked until reading starts or the chapter changes.
@@ -264,32 +299,35 @@
 />
 
 <div class="reader">
-	<!-- Desktop (Folio): the book and its contents in a ruled sidebar, always open. -->
 	<aside class="side" aria-label="Book">
-		<p class="wordmark">Readhouse</p>
+		<p class="wordmark">
+			<img class="cardinal" src="/frontispiece.png" alt="" />
+			Readhouse
+		</p>
 		<div class="now">
-			<span class="kicker">Now reading</span>
-			<span class="side-title">{book.title}</span>
+			<span class="side-title" title={book.title}>{book.title}</span>
 			{#if book.author}<span class="side-author">{book.author}</span>{/if}
 		</div>
 		<nav class="side-contents" aria-label="Contents">{@render contentsList('find-side')}</nav>
-		<Button href={resolve('/')} icon="back">The shelf</Button>
+		<Button href={resolve('/')} icon="back">Library</Button>
 	</aside>
 
 	<main class="main">
-		<header class="top">
-			<Button class="phone-only" href={resolve('/')} icon="back" aria-label="Library" />
-			<div class="titles">
-				<p class="book-title">{book.title}</p>
-				<h1 class="chapter-title">{chapter.title}</h1>
-			</div>
-			<Button
-				class="phone-only"
-				icon="contents"
-				aria-label="Contents"
-				onclick={() => (contentsOpen = true)}
-			/>
+		<header class="top" bind:this={topBar}>
+			<Button href={resolve('/')} icon="back">Library</Button>
+			{#if pastTitle}
+				<span class="running-title" aria-hidden="true">{chapter.title}</span>
+			{:else}
+				<img class="cardinal" src="/frontispiece.png" alt="" />
+			{/if}
+			<Button icon="contents" onclick={() => (contentsOpen = true)}>Contents</Button>
 		</header>
+		<div class="titles" {@attach watchTitle}>
+			{#if book.title !== chapter.title}
+				<p class="book-title" title={book.title}>{book.title}</p>
+			{/if}
+			<h1 class="chapter-title">{chapter.title}</h1>
+		</div>
 
 		<!-- Keyboard and screen-reader users start reading with the player controls and Contents. -->
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -298,7 +336,6 @@
 			lang={book.language ?? undefined}
 			onclick={readFrom}
 		>
-			<div class="band" aria-hidden="true"></div>
 			{#each chapter.blocks as block, index (index)}
 				{#if block.type === 'break'}
 					<hr />
@@ -346,6 +383,10 @@
 	{#if player}
 		<PlayerBar {player} />
 	{/if}
+
+	<Sheet bind:open={contentsOpen} title="Contents" prominent contained>
+		{#if contentsOpen}{@render contentsList('find-sheet')}{/if}
+	</Sheet>
 </div>
 
 <!-- A paragraph's text, with the part being read marked; kept on one line so no space creeps in. -->
@@ -357,21 +398,26 @@
 
 {#snippet contentsList(findId: string)}
 	<FindInBook id={findId} bookId={book.id} chapters={book.chapters} onpick={goTo}>
-		{@render chapterList()}
+		{@render chapterList(findId === 'find-sheet')}
 	</FindInBook>
 {/snippet}
 
-{#snippet chapterList()}
-	<PrepareBook bookId={book.id} onchange={() => invalidateAll()} />
-	<ol class="contents">
+{#snippet chapterList(inSheet: boolean)}
+	<div class="index-heading">
+		<i>Chapter {currentChapter + 1} of {book.chapterCount}</i>
+		{#if canSave}<span></span>Offline{/if}
+	</div>
+	<ol class="contents" {@attach centreChapter}>
 		{#each book.chapters as entry, index (index)}
-			<li>
+			<li class:current={index === currentChapter}>
 				<ListRow
 					title={entry.title}
 					meta={saving?.index === index
 						? `${saving.done} of ${saving.total || '\u2026'}`
-						: `${entry.wordCount.toLocaleString()} words`}
-					current={index === position.chapter}
+						: entry.wordCount === 1
+							? '1 word'
+							: `${entry.wordCount.toLocaleString()} words`}
+					current={index === currentChapter}
 					onclick={() => openChapter(index)}
 				/>
 				{#if canSave}
@@ -385,6 +431,7 @@
 						<span class="saved" title="Saved for offline listening">
 							<Button
 								icon="saved"
+								disabled={saving !== null}
 								aria-label={`${entry.title} is saved; save again`}
 								onclick={() => saveChapter(index)}
 							/>
@@ -393,6 +440,7 @@
 						<Button
 							icon="save"
 							aria-label={`Save ${entry.title} for offline listening`}
+							title="Save for offline listening"
 							disabled={saving !== null}
 							onclick={() => saveChapter(index)}
 						/>
@@ -406,146 +454,211 @@
 			</li>
 		{/each}
 	</ol>
+	<!-- The page's notice and retry action are inert while the sheet is open. -->
+	{#if inSheet}
+		{#each toasts.items as toast (toast.id)}
+			{#if toast.id === saveProblemId}
+				<div class="save-problem" role="alert"><ToastSlug {toast} /></div>
+			{/if}
+		{/each}
+	{/if}
+	<PrepareBook bookId={book.id} onchange={() => invalidateAll()} />
 {/snippet}
 
-<Sheet bind:open={contentsOpen} title="Contents">
-	{#if contentsOpen}{@render contentsList('find-sheet')}{/if}
-</Sheet>
-
 <style>
-	.side {
-		display: none;
-	}
-
-	@media (min-width: 64rem) {
-		.reader {
-			/* Read by the docked player bar and the follow button, which are fixed. */
-			--reader-side: var(--sidebar-width);
-			display: grid;
-			grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-		}
-
-		.side {
-			position: sticky;
-			top: 0;
-			display: grid;
-			grid-template-rows: auto auto minmax(0, 1fr) auto;
-			gap: var(--space-4);
-			height: 100dvh;
-			padding: calc(var(--space-6) + var(--safe-top)) var(--space-4)
-				calc(var(--space-5) + var(--safe-bottom)) var(--space-6);
-			border-right: var(--border-thin) solid var(--color-rule);
-		}
-
-		.side > :global(.button) {
-			justify-self: start;
-		}
-
-		.top :global(.phone-only) {
-			visibility: hidden;
-		}
-	}
-
-	.wordmark {
-		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
-		letter-spacing: var(--tracking-display);
-	}
-
-	.now {
-		display: grid;
-		gap: var(--space-1);
-		padding-bottom: var(--space-4);
-		border-bottom: var(--border-thin) solid var(--color-rule-soft);
-	}
-
-	.kicker {
-		font-size: var(--text-xs);
-		letter-spacing: var(--tracking-label);
-		text-transform: uppercase;
-	}
-
-	.side-title {
-		font-size: var(--text-l);
-		line-height: var(--leading-tight);
-	}
-
-	.side-author {
-		color: var(--color-ink-muted);
-		font-style: italic;
-	}
-
-	.side-contents {
-		overflow-y: auto;
-		overscroll-behavior: contain;
+	.main {
+		width: 100%;
+		max-width: calc(var(--measure) + var(--reader-inset) * 2);
+		margin: 0 auto;
+		padding-inline: var(--reader-inset);
 	}
 
 	.top {
 		position: sticky;
 		top: 0;
 		z-index: var(--layer-player);
-		display: flex;
+		display: grid;
+		grid-template-columns: 1fr minmax(0, 1fr) 1fr;
 		align-items: center;
-		gap: var(--space-2);
-		padding: calc(var(--space-5) + var(--safe-top)) var(--space-5) var(--space-2);
+		padding: calc(var(--space-2) + var(--safe-top)) 0 var(--space-2);
+		border-bottom: var(--border-double) double var(--color-rule);
 		background: var(--color-paper);
 	}
 
-	.titles {
-		flex: 1;
-		min-width: 0;
-		text-align: center;
+	.top :global(.button) {
+		justify-self: start;
+		gap: var(--space-1);
+		padding: 0;
+		font-size: var(--text-control-small);
 	}
 
-	.book-title,
-	.chapter-title {
+	.top :global(.button:last-child) {
+		justify-self: end;
+	}
+
+	.cardinal {
+		justify-self: center;
+		width: var(--reader-mark);
+		aspect-ratio: 1;
+		mix-blend-mode: var(--engraving-blend);
+		filter: var(--engraving-filter);
+	}
+
+	.running-title {
 		overflow: hidden;
 		text-overflow: ellipsis;
+		text-align: center;
 		white-space: nowrap;
-	}
-
-	.book-title {
-		font-size: var(--text-xs);
-		letter-spacing: var(--tracking-label);
-		text-transform: uppercase;
-	}
-
-	.chapter-title {
-		font-size: var(--text-m);
-		font-weight: var(--weight-regular);
 		font-style: italic;
 	}
 
-	.page {
-		max-width: var(--measure);
-		margin: 0 auto;
-		padding: var(--space-2) var(--space-6) calc(var(--player-height) + var(--space-8));
-		font-family: var(--font-reading);
-		font-size: var(--text-reading);
-		line-height: var(--leading-reading);
-		hyphens: auto;
-		text-wrap: pretty;
+	.titles {
+		position: relative;
+		padding: var(--space-4) var(--space-6);
+		text-align: center;
+		text-wrap: balance;
+		overflow-wrap: anywhere;
 	}
 
-	/* Justified only where the measure is long enough; on a phone it opens rivers of space. */
-	@media (min-width: 40rem) {
-		.page {
-			text-align: justify;
+	.titles::before {
+		content: '';
+		position: absolute;
+		inset: 0 auto auto 0;
+		width: var(--control-mark);
+		height: var(--space-7);
+		background: var(--bookmark-ribbon);
+		clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+	}
+
+	.book-title {
+		font-size: var(--text-l);
+		font-style: italic;
+	}
+
+	.book-title,
+	.side-title {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+	}
+
+	.chapter-title,
+	.wordmark,
+	.side-title {
+		font-weight: var(--weight-display);
+		line-height: var(--leading-tight);
+		letter-spacing: var(--tracking-title);
+	}
+
+	.chapter-title {
+		font-size: var(--reader-title);
+	}
+
+	.side {
+		display: none;
+	}
+
+	@media (max-height: 46rem) {
+		.top {
+			padding-block: calc(var(--space-1) + var(--safe-top)) var(--space-1);
+		}
+
+		.titles {
+			padding-block: var(--space-2);
 		}
 	}
 
-	/* The chapter's engraved band: a dithered plate with its numeral. */
-	/*
-	 * The chapter opening: a dithered band, densest at the top and fading down into the page.
-	 * (No numeral: a book's sections rarely match its chapter numbers.)
-	 */
-	.band {
-		height: var(--band-height);
-		margin: 0 calc(var(--space-2) * -1) var(--space-5);
-		background-image: var(--dither-band);
-		background-size: auto 100%;
-		image-rendering: pixelated;
-		transform: scaleY(-1);
+	@media (min-width: 64rem) {
+		.reader {
+			--reader-side: var(--sidebar-width);
+			display: grid;
+			grid-template-columns: var(--reader-side) minmax(0, 1fr);
+		}
+
+		.top {
+			display: none;
+		}
+
+		.titles {
+			margin-top: calc(var(--space-5) + var(--safe-top));
+			padding-block: var(--space-4);
+			border-top: var(--border-double) double var(--color-rule);
+		}
+
+		.page {
+			padding-top: var(--space-2);
+		}
+
+		.side {
+			position: sticky;
+			top: 0;
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: auto auto minmax(0, 1fr) auto;
+			gap: var(--space-4);
+			height: 100dvh;
+			padding: calc(var(--space-5) + var(--safe-top)) var(--space-5)
+				calc(var(--space-4) + var(--safe-bottom));
+			border-right: var(--border-thin) solid var(--color-rule-soft);
+			/* The engraving blends with the paper inside the sticky sidebar. */
+			background: var(--color-paper);
+		}
+
+		.side > :global(.button) {
+			justify-self: start;
+			padding: 0;
+		}
+	}
+
+	.wordmark {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		font-size: var(--text-2xl);
+		padding-bottom: var(--space-4);
+		border-bottom: var(--border-double) double var(--color-rule);
+	}
+
+	.now {
+		display: grid;
+		gap: var(--space-1);
+		overflow-wrap: anywhere;
+	}
+
+	.side-title {
+		font-size: var(--text-xl);
+	}
+
+	.side-author {
+		color: var(--color-ink-muted);
+		font-style: italic;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		overflow: hidden;
+	}
+
+	.side-contents {
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		background: var(--color-paper);
+	}
+
+	.page {
+		padding-bottom: calc(var(--player-height) + var(--space-8) + var(--safe-bottom));
+		font-family: var(--font-reading);
+		font-size: var(--text-reading);
+		line-height: var(--leading-reading);
+		overflow-wrap: anywhere;
+		text-wrap: pretty;
+	}
+
+	@media (min-width: 40rem) {
+		.page {
+			hyphens: auto;
+			text-align: justify;
+		}
 	}
 
 	.page p,
@@ -583,7 +696,7 @@
 		line-height: var(--leading-initial);
 		/* Floats out of the sentence being spoken, so it keeps its own ink. */
 		background: none;
-		color: var(--color-ink);
+		color: var(--color-mark);
 	}
 
 	/* Being read: a heading or verse is tinted; prose marks the sentence being spoken in reverse. */
@@ -628,6 +741,7 @@
 
 	.chapter-nav {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: space-between;
 		gap: var(--space-3);
 		margin-top: var(--space-7);
@@ -650,11 +764,60 @@
 		box-shadow: var(--shadow-raised);
 	}
 
+	.index-heading {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
+		padding-block: var(--space-3);
+		border-bottom: var(--border-thin) solid var(--color-rule-soft);
+		font: var(--weight-medium) var(--text-control-small) / var(--leading-ui) var(--font-controls);
+		color: var(--color-ink-muted);
+	}
+
+	.index-heading i {
+		font: italic var(--weight-medium) var(--text-l) / var(--leading-tight) var(--font-reading);
+		color: var(--color-ink);
+	}
+
+	.index-heading span {
+		flex: 1;
+		height: var(--space-1);
+		background-image: var(--section-leader);
+		background-position: left center;
+		background-size: var(--space-2) var(--space-1);
+	}
+
+	@container (max-width: 16rem) {
+		.index-heading {
+			padding-block: var(--space-2);
+		}
+	}
+
+	.contents {
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		min-height: calc(var(--tap-min) * 2);
+	}
+
 	.contents li {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
 		column-gap: var(--space-1);
+	}
+
+	.contents :global(button:focus-visible) {
+		outline-offset: calc(-1 * var(--focus-width));
+	}
+
+	.current {
+		background: var(--color-highlight-soft);
+	}
+
+	.save-problem {
+		flex: none;
+		max-height: 25dvh;
+		overflow-y: auto;
 	}
 
 	/* Under the row's title and figure, not under its button. */

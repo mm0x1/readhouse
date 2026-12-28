@@ -5,16 +5,22 @@
 	let {
 		open = $bindable(false),
 		title,
+		prominent = false,
+		contained = false,
 		alert = false,
 		children,
 		actions
 	}: {
 		open?: boolean;
 		title: string;
+		/** A title-page heading and double rule for a standalone task. */
+		readonly prominent?: boolean;
+		/** Allow a list inside the sheet to scroll independently of its controls. */
+		readonly contained?: boolean;
 		/** A question that needs an answer (see Confirm): no close button, buttons at the end. */
 		alert?: boolean;
 		children: Snippet;
-		/** Full-width buttons under the body, within thumb reach. */
+		/** Buttons under the body, within thumb reach. */
 		actions?: Snippet;
 	} = $props();
 
@@ -22,17 +28,26 @@
 
 	/** Keeps the native dialog in step with `open`; re-runs whenever `open` changes. */
 	function sync(dialog: HTMLDialogElement) {
-		if (open && !dialog.open) dialog.showModal();
-		else if (!open && dialog.open) dialog.close();
+		if (open && !dialog.open) {
+			dialog.showModal();
+			// A long book title can scroll the warning out of view before dismissal.
+			if (alert) dialog.querySelector('.body')?.scrollTo(0, 0);
+		} else if (!open && dialog.open) dialog.close();
 	}
 </script>
 
 <!-- A native modal dialog: focus trap, Escape and an inert page come from the browser. -->
 <dialog
 	{@attach sync}
+	class:prominent
 	role={alert ? 'alertdialog' : undefined}
 	aria-labelledby={titleId}
-	onclose={() => (open = false)}
+	aria-describedby={alert ? `${titleId}-description` : undefined}
+	oncancel={() => (open = false)}
+	onclose={(event) => {
+		// A shortcut can reopen the sheet before the previous close event arrives.
+		if (open && !event.currentTarget.open) open = false;
+	}}
 	onclick={(event) => {
 		if (event.target === event.currentTarget) open = false;
 	}}
@@ -42,7 +57,7 @@
 			<h2 id={titleId}>{title}</h2>
 			{#if !alert}<Button icon="close" aria-label="Close" onclick={() => (open = false)} />{/if}
 		</header>
-		<div class="body">
+		<div class="body" class:contained id={alert ? `${titleId}-description` : undefined}>
 			{@render children()}
 		</div>
 		{#if actions}
@@ -92,13 +107,59 @@
 		font-style: italic;
 	}
 
-	.alert header {
-		padding: var(--space-4) var(--space-5) var(--space-2);
-		border-bottom: none;
+	.prominent {
+		background: var(--color-paper);
 	}
 
-	.alert .body {
-		padding-top: 0;
+	.prominent header {
+		margin-inline: var(--space-4);
+		padding: var(--space-3) 0;
+		border-bottom: var(--border-double) double var(--color-rule);
+	}
+
+	.prominent h2 {
+		font-family: var(--font-reading);
+		font-size: var(--text-2xl);
+		font-weight: var(--weight-display);
+		font-style: normal;
+		letter-spacing: var(--tracking-title);
+		line-height: var(--leading-tight);
+	}
+
+	.prominent .body {
+		padding: var(--space-4) var(--space-4) var(--space-1);
+	}
+
+	.prominent .actions {
+		padding: var(--space-3) var(--space-4) var(--space-4);
+	}
+
+	.prominent .contained {
+		display: flex;
+		flex-direction: column;
+		padding-bottom: var(--space-3);
+	}
+
+	@media (max-height: 36rem) {
+		.prominent:has(.contained) header {
+			padding-block: var(--space-1);
+		}
+
+		.prominent .contained {
+			padding-block: var(--space-2);
+		}
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.prominent[open] {
+			transition: transform var(--duration-medium) var(--ease-out);
+		}
+
+		@starting-style {
+			.prominent[open] {
+				transform: translateY(var(--space-5));
+			}
+		}
 	}
 
 	.actions {
@@ -109,6 +170,32 @@
 
 	.actions :global(.button) {
 		width: 100%;
+	}
+
+	.alert .actions {
+		display: flex;
+		flex-wrap: wrap;
+	}
+
+	.alert .actions :global(.button) {
+		flex: 1 0 auto;
+		width: auto;
+	}
+
+	@media (max-height: 36rem), (max-width: 23rem) {
+		.alert h2 {
+			font-size: var(--text-xl);
+		}
+
+		.alert header,
+		.alert .body,
+		.alert .actions {
+			padding-block: var(--space-2);
+		}
+
+		.alert .actions :global(.button) {
+			padding-inline: var(--space-2);
+		}
 	}
 
 	.body {

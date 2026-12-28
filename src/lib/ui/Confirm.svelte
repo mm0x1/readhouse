@@ -4,7 +4,7 @@
 	import Sheet from './Sheet.svelte';
 
 	/**
-	 * Asks before something that can't be undone, as a sheet from below with full-width buttons.
+	 * Asks before something that can't be undone.
 	 * Focus starts on the safe answer; Escape and the scrim also mean no.
 	 */
 	let {
@@ -24,9 +24,10 @@
 	} = $props();
 </script>
 
-<Sheet bind:open {title} alert>
-	<p class="message">{@render children()}</p>
+<Sheet bind:open {title} alert prominent>
+	<div class="message">{@render children()}</div>
 	{#snippet actions()}
+		<Button variant="outline" autofocus onclick={() => (open = false)}>{cancelLabel}</Button>
 		<Button
 			variant="danger-solid"
 			onclick={() => {
@@ -34,13 +35,12 @@
 				onconfirm();
 			}}>{confirmLabel}</Button
 		>
-		<Button variant="outline" autofocus onclick={() => (open = false)}>{cancelLabel}</Button>
 	{/snippet}
 </Sheet>
 
 <style>
 	.message {
-		font-size: var(--text-m);
-		line-height: var(--leading-ui);
+		font: var(--weight-regular) var(--text-reading) / var(--leading-ui) var(--font-reading);
+		overflow-wrap: anywhere;
 	}
 </style>
