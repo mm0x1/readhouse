@@ -10,6 +10,7 @@
 	import SnippetRow from '#lib/ui/SnippetRow.svelte';
 	import Progress from '#lib/ui/Progress.svelte';
 	import Radio from '#lib/ui/Radio.svelte';
+	import RecordSleeve from '#lib/ui/RecordSleeve.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Slider from '#lib/ui/Slider.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
@@ -28,7 +29,17 @@
 	const sizes = group('--text-');
 	const spaces = group('--space-');
 	const radii = group('--radius-');
-	const shadows = group('--shadow-').filter((name) => name !== '--shadow-frame-mask');
+	const shadows = group('--shadow-');
+	const sections = [
+		['colors', 'Colour'],
+		['type', 'Type'],
+		['space', 'Spacing'],
+		['buttons', 'Buttons'],
+		['fields', 'Fields'],
+		['lists', 'Lists'],
+		['feedback', 'Feedback'],
+		['ornament', 'Ornament']
+	] as const;
 
 	const ICONS: IconName[] = [
 		'play',
@@ -51,6 +62,7 @@
 	let text = $state('');
 	let checked = $state(true);
 	let slider = $state(0.7);
+	let playing = $state(false);
 	const noop = () => {};
 </script>
 
@@ -59,8 +71,17 @@
 </svelte:head>
 
 <main class="reference">
-	<h1>Readhouse reference</h1>
-	<p class="lede">Every token and component, in the theme this device shows.</p>
+	<header>
+		<img src="/frontispiece.png" alt="" />
+		<h1>Readhouse <em>reference</em></h1>
+		<nav aria-label="Reference sections">
+			{#each sections as [id, label], index (id)}
+				<a href={`#${id}`}
+					><span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>{label}</a
+				>
+			{/each}
+		</nav>
+	</header>
 
 	<section aria-labelledby="colors">
 		<h2 id="colors">Colour</h2>
@@ -226,44 +247,125 @@
 
 	<section aria-labelledby="ornament">
 		<h2 id="ornament">Ornament</h2>
+		<div class="sleeve">
+			<RecordSleeve active={playing} />
+			<Button variant="outline" aria-pressed={playing} onclick={() => (playing = !playing)}>
+				Playing state
+			</Button>
+		</div>
 		<div class="band" aria-hidden="true"></div>
 	</section>
 </main>
 
 <style>
-	/* A long sheet photographed whole: the fixed page frame would break the capture. */
-	:global(body:has(.reference) .frame) {
-		display: none;
-	}
-
 	.reference {
 		display: grid;
-		gap: var(--space-7);
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+		gap: var(--space-6);
 		max-width: var(--content-max);
 		margin: 0 auto;
-		padding: calc(var(--space-7) + var(--safe-top)) var(--space-5)
+		padding: calc(var(--space-5) + var(--safe-top)) var(--page-inset)
 			calc(var(--space-8) + var(--safe-bottom));
+		overflow-wrap: anywhere;
+	}
+
+	header {
+		display: grid;
+		align-items: center;
+		grid-template-columns: auto 1fr;
+		gap: var(--space-4);
+		background: var(--color-paper);
+	}
+
+	header img {
+		width: var(--space-8);
+		mix-blend-mode: var(--engraving-blend);
+		filter: var(--engraving-filter);
 	}
 
 	h1 {
-		font-size: var(--text-2xl);
-		font-weight: var(--weight-medium);
-		letter-spacing: var(--tracking-display);
+		font-size: var(--text-display);
+		font-weight: var(--weight-display);
+		line-height: var(--leading-tight);
+		letter-spacing: var(--tracking-title);
 	}
 
-	.lede {
-		margin-top: calc(var(--space-6) * -1);
-		color: var(--color-ink-muted);
+	h1 em {
+		font-weight: var(--weight-regular);
+	}
+
+	nav {
+		grid-column: 1 / -1;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+		column-gap: var(--space-3);
+		border-top: var(--border-double) double var(--color-rule);
+	}
+
+	nav a {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
+		min-height: var(--tap-min);
+		border-bottom: var(--border-thin) solid var(--color-rule-soft);
+		text-decoration: none;
+		font: var(--weight-bold) var(--text-control-small) / var(--leading-ui) var(--font-controls);
+	}
+
+	nav a:hover {
+		text-decoration: underline;
+	}
+
+	nav span {
+		color: var(--color-mark);
+		font-weight: var(--weight-medium);
+		font-variant-numeric: tabular-nums;
+	}
+
+	@media (max-width: 23rem) {
+		nav {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		nav span {
+			display: none;
+		}
+	}
+
+	@media (min-width: 64rem) {
+		.reference {
+			grid-template-columns: 1fr 3fr;
+			column-gap: var(--space-7);
+		}
+
+		header {
+			grid-template-columns: minmax(0, 1fr);
+			grid-row: 1 / span 8;
+		}
+
+		nav {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		@media (min-height: 48rem) {
+			header {
+				position: sticky;
+				top: calc(var(--space-5) + var(--safe-top));
+			}
+		}
 	}
 
 	section {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-4);
 		padding-top: var(--space-4);
-		border-top: var(--border-thin) solid var(--color-rule);
+		border-top: var(--border-double) double var(--color-rule);
 	}
 
 	h2 {
+		scroll-margin-top: calc(var(--space-5) + var(--safe-top));
 		font-size: var(--text-xl);
 		font-weight: var(--weight-regular);
 		font-style: italic;
@@ -271,11 +373,7 @@
 
 	code {
 		color: var(--color-ink-muted);
-		font-family: var(--font-ui);
-		font-size: var(--text-xs);
-		letter-spacing: var(--tracking-label);
-		text-transform: uppercase;
-		overflow-wrap: anywhere;
+		font: var(--weight-medium) var(--text-control-small) / var(--leading-ui) var(--font-controls);
 	}
 
 	.swatches,
@@ -294,19 +392,32 @@
 		justify-items: start;
 	}
 
+	.swatches li {
+		grid-template-columns: auto 1fr;
+		align-items: center;
+	}
+
 	.swatch {
-		width: 100%;
-		height: var(--space-7);
+		width: var(--space-6);
+		aspect-ratio: 1;
 		border: var(--border-thin) solid var(--color-rule-soft);
 	}
 
 	.type li,
 	.spaces li {
 		display: grid;
-		grid-template-columns: 7rem minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr) minmax(0, 4fr);
 		align-items: baseline;
 		gap: var(--space-3);
 		padding-block: var(--space-1);
+	}
+
+	@media (max-width: 36rem) {
+		.type li {
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-1);
+			padding-block: var(--space-2);
+		}
 	}
 
 	.specimen {
@@ -361,6 +472,7 @@
 
 	.stack {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-4);
 		max-width: var(--measure);
 	}
@@ -382,6 +494,17 @@
 
 	.list {
 		max-width: var(--measure);
+		container-type: inline-size;
+	}
+
+	.list li:has(:global([aria-current])) {
+		background: var(--color-highlight-soft);
+	}
+
+	.sleeve {
+		display: grid;
+		gap: var(--space-4);
+		justify-items: start;
 	}
 
 	.waiting {

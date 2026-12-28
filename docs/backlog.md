@@ -908,3 +908,23 @@ One line per work session: date, what was done, what's next.
   readhouse-koreader plugin. Verified on a Paperwhite 5: reads from the current page, gapless,
   turns pages. Found on the device: mixersink stops on partial buffers, so the plugin feeds it
   whole 4 KB blocks.
+- 2026-12-28 – Saved the Library and Reader styles in [DESIGN.md](../DESIGN.md). The Reader
+  reopens at the saved passage and keeps the vinyl play button. Settings now opens with a
+  reading sample, separates local and shared choices, and can retry the AllTalk connection.
+  Added the approved Settings style to the guide. Add a book now keeps Add in reach, counts
+  pasted words and shows upload errors beside the file picker. Its approved style is in
+  the guide. Contents keeps Find visible above the current chapter and lets readers retry
+  searches and offline saves in place. Added the approved Contents style to the guide.
+  Unlock now uses the Library’s square sleeve, lets readers check a passcode and keeps it
+  masked for a connection retry. Locking stops playback and removes the previous book
+  from the screen. Added the approved Unlock style to the guide. The error screen now
+  distinguishes a missing book from a broken link and offers a retry after a loading
+  failure while keeping the listening session available. Its approved style is in the
+  guide. Reading speed now compares listening times for an hour of audio and opens on
+  the saved speed. Arrow keys move between options without changing playback. Saved
+  the approved speed style with a plain caption. Sleep timer now puts Turn off beside
+  the countdown, shows when playback will pause and returns focus to the player when
+  time runs out. Saved the approved timer style in the guide. Removal dialogs explain
+  which devices are affected and keep both actions visible for long titles. The
+  compact player keeps the book and chapter together above the bottom edge. Added
+  both patterns to the guide and updated the reference page with a working sleeve.
