@@ -1,7 +1,12 @@
 /** Server-side storage of the voice settings. */
 
 import * as v from 'valibot';
-import { DEFAULT_VOICE_SETTINGS, VoiceSettingsSchema, type VoiceSettings } from '#lib/settings.js';
+import {
+	acceptsDirections,
+	DEFAULT_VOICE_SETTINGS,
+	VoiceSettingsSchema,
+	type VoiceSettings
+} from '#lib/settings.js';
 import type { Database } from './db.js';
 
 export class SettingsStore {
@@ -31,7 +36,7 @@ export class SettingsStore {
 			const candidate = { ...DEFAULT_VOICE_SETTINGS, [key]: stored[key] };
 			if (v.safeParse(VoiceSettingsSchema, candidate).success) merged[key] = stored[key];
 		}
-		if (String(merged.voice).startsWith('clone:')) merged.instructions = '';
+		if (!acceptsDirections(String(merged.voice))) merged.instructions = '';
 		return v.parse(VoiceSettingsSchema, merged);
 	}
 

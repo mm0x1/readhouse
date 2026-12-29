@@ -32,6 +32,10 @@ one preset. Every returned ID is unique.
   contains a WAV. Each pair of files becomes one reusable prompt with an ID such as
   `clone:River`. The revision covers the model commit, audio samples, sample rate and
   transcript. The catalog omits audio, transcripts and filesystem paths.
+- A [trained checkpoint](setup.md#trained-voices) has a voice ID such as
+  `trained:Cedar` and the model name `Cedar`. The revision covers model weights,
+  configuration and tokenizer assets. Requests use the registered voice and model
+  from the catalog. File paths stay local to the service.
 - A recording must have a matching text file. Startup errors identify unusable references.
   Restart the service after adding or changing a pair.
 
@@ -55,7 +59,7 @@ catalog. A changed or missing voice returns HTTP 409 before synthesis.
 
 - Send one nonblank passage of up to 1,000 characters. The reader splits longer texts.
 - Language codes are `auto`, `en`, `de`, `es`, `fr`, `it`, `ja`, `ko`, `pt`, `ru`, `zh-cn`.
-- Instructions allow up to 500 characters for built-in voices. Send an empty string for Base.
+- Instructions allow up to 500 characters for built-in voices. Send an empty string for Base and trained voices.
 - Null uses the pinned model’s sampling defaults. Readhouse accepts temperature from 0.1 to 1
   and repetition penalty from 1 to 2. Invalid inputs return HTTP 422.
 - Success is a single `audio/wav` body with a 44-byte RIFF header and mono signed 16-bit PCM

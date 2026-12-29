@@ -101,8 +101,10 @@
 				</p>
 			{:else}
 				<p class="note">
-					Audiobook made with {voiceName(status.voice)}{status.model ? `, ${status.model}` : ''}, up
-					to {status.passageChars}
+					Audiobook made with {voiceName(status.voice)}{status.model &&
+					!status.voice.startsWith('trained:')
+						? `, ${status.model}`
+						: ''}, up to {status.passageChars}
 					characters a passage. Plays even with Qwen3-TTS off.
 				</p>
 			{/if}

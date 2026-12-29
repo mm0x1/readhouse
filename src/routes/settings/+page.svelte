@@ -16,7 +16,7 @@
 		writeBuffer,
 		type BufferSettings
 	} from '#lib/reader/buffer.js';
-	import { LANGUAGES, voiceName, type VoiceSettings } from '#lib/settings.js';
+	import { acceptsDirections, LANGUAGES, voiceName, type VoiceSettings } from '#lib/settings.js';
 	import { PASSAGE_MAX_CHARS, PASSAGE_MIN_CHARS, speechSeconds } from '#lib/text/passages.js';
 	import type { ServerStatus } from '#lib/status.js';
 	import { session } from '#lib/reader/session.svelte.js';
@@ -61,14 +61,18 @@
 
 	const voices = $derived(status?.qwen.voices ?? []);
 	const profile = $derived(voices.find(({ id }) => id === voice.voice));
-	const cloned = $derived(voice.voice.startsWith('clone:'));
+	const voiceGroups = $derived([
+		{ label: 'Built-in voices', choices: voices.filter((entry) => entry.model === 'CustomVoice') },
+		{ label: 'Trained voices', choices: voices.filter((entry) => entry.id.startsWith('trained:')) },
+		{ label: 'Cloned voices', choices: voices.filter((entry) => entry.model === 'Base') }
+	]);
 	let previewing = $state(false);
 	let stopPreview = () => {};
 
 	function chooseVoice(id: string) {
 		stopPreview();
 		voice.voice = id;
-		if (id.startsWith('clone:')) voice.instructions = '';
+		if (!acceptsDirections(id)) voice.instructions = '';
 	}
 
 	async function preview() {
@@ -194,11 +198,10 @@
 				{#if !profile}
 					<option value={voice.voice}>{voiceName(voice.voice)}</option>
 				{/if}
-				{#each ['CustomVoice', 'Base'] as model (model)}
-					{@const available = voices.filter((entry) => entry.model === model)}
-					{#if available.length}
-						<optgroup label={model === 'Base' ? 'Cloned voices' : 'Built-in voices'}>
-							{#each available as option (option.id)}
+				{#each voiceGroups as group (group.label)}
+					{#if group.choices.length}
+						<optgroup label={group.label}>
+							{#each group.choices as option (option.id)}
 								<option value={option.id}>{voiceName(option.id)}</option>
 							{/each}
 						</optgroup>
@@ -220,7 +223,9 @@
 				</Button>
 			{/if}
 		</div>
-		{#if cloned}
+		{#if voice.voice.startsWith('trained:')}
+			<p class="note">This voice uses its own locally trained model.</p>
+		{:else if voice.voice.startsWith('clone:')}
 			<p class="note">Base uses the tone and pacing of your reference recording.</p>
 		{:else}
 			<TextField

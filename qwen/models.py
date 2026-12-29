@@ -1,5 +1,7 @@
 """Readhouse's local Qwen3-TTS installation and model pins."""
+import hashlib
 import os
+import re
 from pathlib import Path
 
 from huggingface_hub import snapshot_download
@@ -19,6 +21,26 @@ def model_path(name: str, *, download=False) -> str:
         allow_patterns=["*.json", "*.safetensors", "*.txt"],
         local_files_only=not download,
     )
+
+
+def trained_models():
+    """Only directories installed by the operator can register a model."""
+    root = Path(os.environ["READHOUSE_QWEN_HOME"]) / "models" / "trained"
+    for path in sorted(root.glob("*")):
+        if path.name.startswith(".") or not path.is_dir():
+            continue
+        if path.name in REVISIONS or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", path.name):
+            raise ValueError(f"Invalid or reserved trained model name: {path.name}")
+        if not (path / "model.safetensors").is_file():
+            raise ValueError(f"Missing model.safetensors for {path.name}")
+        # Include the speech tokenizer and generation settings in the audio cache key.
+        digest = hashlib.sha256()
+        for asset in sorted(path.rglob("*")):
+            if asset.is_file() and asset.suffix in {".json", ".safetensors", ".txt"}:
+                digest.update(asset.relative_to(path).as_posix().encode() + b"\0")
+                with asset.open("rb") as source:
+                    digest.update(hashlib.file_digest(source, "sha256").digest())
+        yield path, digest.hexdigest()
 
 
 if __name__ == "__main__":

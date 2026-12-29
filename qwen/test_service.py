@@ -48,7 +48,7 @@ class ServiceTests(unittest.TestCase):
         sf.write(self.path, self.samples, 44100)
         self.transcript = self.path.with_suffix(".txt")
         self.transcript.write_text("A short line.")
-        self.enterContext(patch.dict(os.environ, QWEN_VOICES_DIR=directory))
+        self.enterContext(patch.dict(os.environ, QWEN_VOICES_DIR=directory, READHOUSE_QWEN_HOME=directory))
         self.models = {"CustomVoice": FakeModel(), "Base": FakeModel()}
         self.enterContext(patch.object(server, "load_model", self.models.__getitem__))
         self.client = self.enterContext(TestClient(server.app))
@@ -75,6 +75,34 @@ class ServiceTests(unittest.TestCase):
             text="A new passage.", language="English", speaker="ryan", instruct="Warm",
             temperature=0.8, repetition_penalty=1.1
         )])
+
+    def test_trained_voice_uses_its_own_checkpoint_and_revision(self):
+        folder = self.path.parent / "models" / "trained" / "Cedar"
+        folder.mkdir(parents=True)
+        weights = folder / "model.safetensors"
+        weights.write_bytes(b"first")
+        trained = FakeModel()
+        trained.tts_model_type = "custom_voice"
+        trained.get_supported_speakers = lambda: ["reader"]
+        with patch.object(server, "load_checkpoint", return_value=trained) as load:
+            synth = server.Synthesizer()
+            load.assert_called_once_with(str(folder))
+            profile = synth.voices["trained:Cedar"]
+            self.assertEqual(profile["model"], "Cedar")
+            request = server.Speech(**self.request(
+                voice=profile["id"], model=profile["model"], revision=profile["revision"]
+            ))
+            synth.generate(request, threading.Event())
+            self.assertEqual(trained.requests[0]["speaker"], "reader")
+            self.assertFalse(self.models["CustomVoice"].requests)
+            weights.write_bytes(b"second")
+            changed = server.Synthesizer()
+            with self.assertRaises(HTTPException) as caught:
+                changed.generate(request, threading.Event())
+            self.assertEqual(caught.exception.status_code, 409)
+            trained.get_supported_speakers = lambda: ["one", "two"]
+            with self.assertRaisesRegex(ValueError, "single-speaker"):
+                server.Synthesizer()
 
     def test_prompt_is_reused_and_not_exposed(self):
         model = self.models["Base"]

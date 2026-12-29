@@ -84,6 +84,7 @@ command does not install anything, access the network or load models.
 | `$XDG_DATA_HOME/readhouse/qwen3` | Default installation. If `XDG_DATA_HOME` is unset, empty or relative, the base is `$HOME/.local/share`. |
 | `.venv/` inside the installation | Isolated Python runtime and dependencies |
 | `models/` inside the installation | Downloaded CustomVoice and Base weights |
+| `models/trained/<name>/` inside the installation | A local single-speaker Qwen3-TTS checkpoint for each trained narrator |
 | `voices/` inside the installation | Your recordings and transcripts |
 | `data/` inside the repository by default | Reader database, cached audio, and signing key if a passcode is enabled |
 
@@ -112,6 +113,22 @@ If port 8890 is occupied, use `QWEN_PORT=8891 ./start.sh`. The launcher sets
 When running the services separately, use matching ports. For example, launch Qwen with
 `QWEN_PORT=8891 mise run qwen` and set `QWEN_URL=http://127.0.0.1:8891` in `.env`.
 Restart the reader after editing its configuration.
+
+## Trained voices
+
+To add a fine-tuned Qwen3-TTS 12Hz 1.7B CustomVoice checkpoint, open the **Models**
+folder printed by `mise run qwen-paths`. Put a complete, trusted checkpoint in a
+subfolder such as `trained/Cedar/`. That folder should contain `config.json`,
+`model.safetensors`, the tokenizer files and the `speech_tokenizer/` directory.
+Use a single-speaker model. The service reads its speaker ID from the checkpoint.
+
+The directory name appears as both the voice and the model. Use 1–64 letters or
+digits with optional hyphens or underscores after the first character. The names
+`Base` and `CustomVoice` are reserved. Each installed model uses GPU memory at startup.
+
+Restart Qwen, refresh voices in **Settings**, then choose **Trained voices → Cedar**.
+Use **Hear this voice** before saving. Replacing a checkpoint changes its audio
+cache key. Existing prepared books retain their recordings.
 
 ## Voice recordings
 

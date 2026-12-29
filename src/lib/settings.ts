@@ -28,7 +28,14 @@ export const SPEAKERS = [
 ] as const;
 export const CloneId = v.pipe(v.string(), v.regex(/^clone:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/));
 
+export const TrainedId = v.pipe(v.string(), v.regex(/^trained:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/));
+
+export function acceptsDirections(id: string): boolean {
+	return SPEAKERS.some((speaker) => speaker === id);
+}
+
 export function voiceName(id: string): string {
+	if (id.startsWith('trained:')) return id.slice('trained:'.length);
 	return id
 		.replace(/^clone:/, '')
 		.replace(/[_-]/g, ' ')
@@ -37,7 +44,7 @@ export function voiceName(id: string): string {
 
 export const VoiceSettingsSchema = v.pipe(
 	v.strictObject({
-		voice: v.union([v.picklist(SPEAKERS), CloneId]),
+		voice: v.union([v.picklist(SPEAKERS), CloneId, TrainedId]),
 		instructions: v.pipe(v.string(), v.maxLength(500)),
 		language: v.picklist(LANGUAGES),
 		temperature: v.nullable(v.pipe(v.number(), v.minValue(0.1), v.maxValue(1))),
@@ -50,7 +57,7 @@ export const VoiceSettingsSchema = v.pipe(
 		)
 	}),
 	v.check(
-		(settings) => !settings.voice.startsWith('clone:') || !settings.instructions,
+		(settings) => acceptsDirections(settings.voice) || !settings.instructions,
 		'Only built-in voices accept instructions.'
 	)
 );

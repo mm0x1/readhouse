@@ -72,7 +72,11 @@ export async function startFakeQwen(options: FakeQwenOptions = {}): Promise<Fake
 		if (!ready) return void response.writeHead(503).end();
 		const catalog = voices.map((id) => ({
 			id,
-			model: id.startsWith('clone:') ? 'Base' : 'CustomVoice',
+			model: id.startsWith('trained:')
+				? id.slice('trained:'.length)
+				: id.startsWith('clone:')
+					? 'Base'
+					: 'CustomVoice',
 			revision
 		}));
 		if (request.url === '/v1/voices' && request.method === 'GET') {
@@ -88,7 +92,7 @@ export async function startFakeQwen(options: FakeQwenOptions = {}): Promise<Fake
 		const voice = catalog.find((v) => v.id === input.voice);
 		if (!voice || voice.model !== input.model || voice.revision !== input.revision)
 			return void response.writeHead(409).end();
-		if (typeof input.text !== 'string' || (voice.model === 'Base' && input.instructions))
+		if (typeof input.text !== 'string' || (voice.model !== 'CustomVoice' && input.instructions))
 			return void response.writeHead(422).end();
 		generated.push(input.text);
 		if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -123,6 +127,7 @@ export async function startFakeQwen(options: FakeQwenOptions = {}): Promise<Fake
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const port = Number(process.argv[2] ?? 8890);
 	const fake = await startFakeQwen({
+		voices: ['ryan', 'aiden', 'serena', 'clone:River', 'trained:Cedar'],
 		port,
 		delayMs: Number(process.env.FAKE_DELAY_MS ?? 300),
 		minSeconds: Number(process.env.FAKE_MIN_SECONDS ?? 0),

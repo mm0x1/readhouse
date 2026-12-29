@@ -288,6 +288,24 @@ describe('Qwen client', () => {
 		expect(() => services.settings.saveVoice({ ...settings, instructions: 'Fast' })).toThrow();
 	});
 
+	it('keeps the trained model name and revision when saving and reading', async () => {
+		const id = 'trained:Cedar';
+		const trained = await startFakeQwen({ voices: [id] });
+		try {
+			const client = new Qwen(trained.url);
+			const settings = { ...DEFAULT_VOICE_SETTINGS, voice: id };
+			services.settings.saveVoice(settings);
+			expect(services.settings.voice()).toEqual(settings);
+			const profile = await client.snapshot(settings);
+			expect(profile).toEqual({ engine: 'qwen3:' + 'a'.repeat(40), model: 'Cedar' });
+			await client.generate('Test.', settings, profile, new AbortController().signal);
+			expect(trained.last).toMatchObject({ model: 'Cedar', voice: id, instructions: '' });
+			expect(() => services.settings.saveVoice({ ...settings, instructions: 'Fast' })).toThrow();
+		} finally {
+			await trained.close();
+		}
+	});
+
 	it('rejects missing voices, duplicate profiles and other providers', async () => {
 		await expect(
 			services.qwen.snapshot({ ...DEFAULT_VOICE_SETTINGS, voice: 'clone:missing' })
@@ -296,7 +314,9 @@ describe('Qwen client', () => {
 		for (const data of [
 			{ engine: 'other', voices },
 			{ engine: 'qwen3', voices: [...voices, ...voices] },
-			{ engine: 'qwen3', voices: [{ ...voices[0], model: 'Base' }] }
+			{ engine: 'qwen3', voices: [{ ...voices[0], model: 'Base' }] },
+			{ engine: 'qwen3', voices: [{ ...voices[0], id: 'trained:Cedar', model: 'Oak' }] },
+			{ engine: 'qwen3', voices: [{ ...voices[0], id: 'trained:Base', model: 'Base' }] }
 		]) {
 			const client = new Qwen(fake.url, async () => Response.json(data));
 			await expect(client.voices()).rejects.toMatchObject({ status: 502 });

@@ -7,7 +7,6 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
@@ -19,7 +18,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from models import REVISIONS, model_path
+from models import REVISIONS, model_path, trained_models
 
 LANGUAGES = {
     "auto": "Auto", "en": "English", "zh-cn": "Chinese", "de": "German",
@@ -30,7 +29,7 @@ LANGUAGES = {
 
 class Speech(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    model: Literal["Base", "CustomVoice"]
+    model: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
     voice: str = Field(min_length=1, max_length=80)
     revision: str = Field(min_length=1, max_length=100)
     text: str = Field(min_length=1, max_length=1000)
@@ -41,10 +40,14 @@ class Speech(BaseModel):
 
 
 def load_model(name: str):
+    return load_checkpoint(model_path(name))
+
+
+def load_checkpoint(path: str):
     from qwen_tts import Qwen3TTSModel
 
     return Qwen3TTSModel.from_pretrained(
-        model_path(name), device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa"
+        path, device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa"
     )
 
 
@@ -68,22 +71,33 @@ def load_reference(path):
 
 class Synthesizer:
     def __init__(self):
-        self.custom = load_model("CustomVoice")
+        self.models = {"CustomVoice": load_model("CustomVoice")}
         self.voices = {
             name: {"id": name, "model": "CustomVoice", "revision": REVISIONS["CustomVoice"]}
-            for name in sorted(self.custom.get_supported_speakers())
+            for name in sorted(self.models["CustomVoice"].get_supported_speakers())
         }
+        self.trained_speakers = {}
+        for path, revision in trained_models():
+            model = load_checkpoint(str(path))
+            speakers = model.get_supported_speakers() or []
+            if model.model.tts_model_type != "custom_voice" or len(speakers) != 1:
+                raise ValueError(f"{path.name} must be a single-speaker CustomVoice checkpoint")
+            voice = "trained:" + path.name
+            self.models[path.name] = model
+            self.trained_speakers[voice] = speakers[0]
+            self.voices[voice] = {"id": voice, "model": path.name, "revision": revision}
         self.prompts = {}
-        self.base = None
         voices = Path(os.environ["QWEN_VOICES_DIR"])
         if not voices.is_dir():
             raise ValueError(f"Missing voice directory: {voices}. Check QWEN_VOICES_DIR or run setup.")
         for path in sorted(voices.glob("*.wav")):
             audio, transcript, revision = load_reference(path)
-            if self.base is None:
-                self.base = load_model("Base")
+            if "Base" not in self.models:
+                self.models["Base"] = load_model("Base")
             voice = "clone:" + path.stem
-            self.prompts[voice] = self.base.create_voice_clone_prompt(ref_audio=audio, ref_text=transcript)
+            self.prompts[voice] = self.models["Base"].create_voice_clone_prompt(
+                ref_audio=audio, ref_text=transcript
+            )
             self.voices[voice] = {"id": voice, "model": "Base", "revision": revision}
 
     def generate(self, data: Speech, cancelled: threading.Event) -> bytes:
@@ -92,7 +106,7 @@ class Synthesizer:
             raise HTTPException(409, "Voice or model changed")
         if data.language not in LANGUAGES or not data.text.strip():
             raise HTTPException(422, "Unsupported language or empty text")
-        if data.model == "Base" and data.instructions:
+        if data.model != "CustomVoice" and data.instructions:
             raise HTTPException(422, "Instructions require CustomVoice")
         options = dict(text=data.text, language=LANGUAGES[data.language])
         if data.temperature is not None:
@@ -106,7 +120,7 @@ class Synthesizer:
             if cancelled.is_set():
                 raise HTTPException(409, "Cancelled")
 
-        model = self.base if data.model == "Base" else self.custom
+        model = self.models[profile["model"]]
         hook = model.model.talker.register_forward_pre_hook(check_cancelled)
         try:
             if data.model == "Base":
@@ -115,7 +129,8 @@ class Synthesizer:
                 )
             else:
                 waves, rate = model.generate_custom_voice(
-                    speaker=data.voice, instruct=data.instructions, **options
+                    speaker=self.trained_speakers.get(data.voice, data.voice),
+                    instruct=data.instructions, **options
                 )
         finally:
             hook.remove()

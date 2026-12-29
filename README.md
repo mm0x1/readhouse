@@ -94,6 +94,9 @@ mise run qwen-paths
 3. Restart the speech service, choose **Refresh voices** in Settings and select **River**
    under **Cloned voices**. Preview it and save.
 
+For a fine-tuned checkpoint, see [Trained voices](docs/setup.md#trained-voices).
+Choose it under **Trained voices** in the same voice picker.
+
 Built-in voices use **CustomVoice** and accept optional reading directions. **Base** uses
 the delivery in the reference recording without a training step. See
 [voice requirements and examples](docs/setup.md#voice-recordings) for accepted formats,
