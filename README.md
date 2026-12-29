@@ -75,7 +75,7 @@ launch builds the reader. Leave this terminal running.
    paragraph. Open the book and press **Play**.
 
 Press **Ctrl+C** in the terminal to stop both services. Run `./start.sh` again to restart.
-The launcher defaults to this computer only. See the
+The production reader defaults to this computer only. See the
 [network guide](docs/setup.md#listen-on-a-phone) to use another device.
 
 ## Use your own voice
@@ -112,6 +112,10 @@ names and troubleshooting.
 - [Design system](DESIGN.md)
 
 ## Development
+
+Run `./start.sh --dev` for hot reload with local Qwen3-TTS. On your phone, open the
+**Network** URL Vite prints for Wi-Fi or Tailscale (usually port `5173`). Dev mode
+listens on all IPv4 interfaces by default. Use it only on trusted networks.
 
 Run `mise run setup` to install project dependencies, the Playwright browsers and the
 pre-push hook. For UI work without a GPU, run `mise run fake-qwen ::: dev` instead of the

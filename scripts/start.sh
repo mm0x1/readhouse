@@ -9,7 +9,7 @@ case "$*" in
 	-h | --help)
 		echo "Usage: ./start.sh [--dev]"
 		echo "Start Readhouse and local Qwen3-TTS. Press Ctrl+C to stop both."
-		echo "Use --dev for the Vite server with hot reload."
+		echo "Use --dev for hot reload on all IPv4 interfaces, including Wi-Fi and Tailscale."
 		exit 0
 		;;
 	*)
@@ -28,15 +28,18 @@ if [[ ! -x node_modules/.bin/vite ]]; then
 	mise install
 	mise x -- pnpm install --frozen-lockfile
 fi
-if [[ "$reader" == start && ! -f build/index.js ]]; then
-	mise run build
-fi
 
-# Read only the host with the reader's .env parser. Never execute .env as shell code.
-if [[ -z ${HOST:-} && -f .env ]]; then
-	HOST="$(mise x -- node --env-file=.env -p 'process.env.HOST ?? ""')"
+# Leave dev binding to the mise dev task so Vite prints the phone URLs.
+if [[ "$reader" == start ]]; then
+	if [[ ! -f build/index.js ]]; then
+		mise run build
+	fi
+	# Read only the production host. Never execute .env as shell code.
+	if [[ -z ${HOST:-} && -f .env ]]; then
+		HOST="$(mise x -- node --env-file=.env -p 'process.env.HOST ?? ""')"
+	fi
+	export HOST="${HOST:-127.0.0.1}"
 fi
-export HOST="${HOST:-127.0.0.1}"
 
 # Pair the reader with the local service this command starts, even on a custom port.
 export QWEN_URL="http://127.0.0.1:${QWEN_PORT:-8890}"

@@ -176,8 +176,8 @@ variables take precedence. The Qwen launcher uses the shell variables described 
 
 | Variable | Default without an override | Meaning |
 | --- | --- | --- |
-| `HOST` | `127.0.0.1` with `./start.sh` | The sample file also limits access to this computer. Bare `mise run start` defaults to `0.0.0.0` without a setting. |
-| `PORT` | `3000` | Browser-facing port |
+| `HOST` | `127.0.0.1` with `./start.sh` | Production reader address. Bare `mise run start` defaults to `0.0.0.0` without a setting. |
+| `PORT` | `3000` | Production reader port |
 | `ACCESS_PASSCODE` | Unset | Require a passcode on all devices. Use a long, unique value of at least six characters. |
 | `QWEN_URL` | `http://127.0.0.1:8890` | Origin of the private speech service |
 | `DATA_DIR` | `data` | Reader storage. Relative paths start at the reader’s working directory. |
@@ -210,6 +210,15 @@ machine. Use a server you trust.
 Start both services and set `ACCESS_PASSCODE` in the reader’s private `.env` before
 allowing other devices to connect. The speech service has no authentication. Keep its
 port on loopback and expose only the reader to your own devices.
+
+### Development over Wi-Fi or Tailscale
+
+Run `./start.sh --dev` and open the **Network** URL Vite prints for your computer’s
+Wi-Fi address on the same network, or its Tailscale address when both devices are
+connected to Tailscale. The port is usually `5173`. No separate proxy is needed.
+
+Dev mode listens on all IPv4 interfaces by default, so use it only on trusted networks.
+The `HOST` and `PORT` entries in `.env` apply to production. Qwen stays on loopback.
 
 ### Private HTTPS with Tailscale
 
