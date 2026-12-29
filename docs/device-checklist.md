@@ -7,7 +7,7 @@ titles, personal recordings, private URLs and device identifiers from public rep
 
 ## Before you start
 
-- Readhouse built from the commit under test and running (`mise run build`, then `mise run qwen ::: start`),
+- Readhouse built from the commit under test and running (`mise run build`, then `./start.sh`),
   with Qwen3-TTS running and Settings showing **Connected**.
 - Served over HTTPS (`tailscale serve`, see the README), since offline chapters, the installed
   app and some lock-screen features need it. Do the **Plain http** section separately.

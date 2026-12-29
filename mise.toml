@@ -13,7 +13,7 @@ run = [
 
 [tasks.dev]
 description = "Dev server (needs Qwen3-TTS, or run `mise run fake-qwen` alongside)"
-run = "pnpm dev --host"
+run = 'pnpm dev --host "${HOST:-0.0.0.0}"'
 
 [tasks.setup-qwen]
 description = "Install the local CUDA service and pinned Qwen3-TTS models"

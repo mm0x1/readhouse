@@ -48,8 +48,11 @@ a new passage.
 
 ## Start and check the services
 
-Run commands from the folder containing `mise.toml`. Use `mise run qwen ::: start` to
-start both in one terminal. For separate logs, use two terminals in that same folder.
+After [first install](../README.md#first-install), run `./start.sh` in the Readhouse
+folder. It builds the reader if needed, then runs the reader and local Qwen3-TTS in
+one terminal. Press **Ctrl+C** to stop both. Use `./start.sh --dev` for hot reload.
+
+For separate logs, run `mise run build` first, then use two terminals in that same folder.
 
 | Terminal | Command | Expected result |
 | --- | --- | --- |
@@ -93,7 +96,7 @@ export READHOUSE_QWEN_HOME="$HOME/speech/readhouse"
 export QWEN_VOICES_DIR="$HOME/speech/recordings"
 mise run qwen-paths
 mise run setup-qwen
-mise run qwen ::: start
+./start.sh
 ```
 
 `READHOUSE_QWEN_HOME` overrides the default installation root. `QWEN_VOICES_DIR` can
@@ -102,8 +105,11 @@ independently select another recording directory. For an existing install, point
 variable does not move files. To keep the overrides across sessions, set them in the
 shell profile or service manager that starts Qwen.
 
-If port 8890 is occupied, set `QWEN_PORT` in the speech process and the matching
-`QWEN_URL` in the reader’s `.env`. For example, launch Qwen with
+If port 8890 is occupied, use `QWEN_PORT=8891 ./start.sh`. The launcher sets
+`QWEN_URL` for the reader to match the local service. To use a different server, follow
+[Use an existing speech service](#use-an-existing-speech-service).
+
+When running the services separately, use matching ports. For example, launch Qwen with
 `QWEN_PORT=8891 mise run qwen` and set `QWEN_URL=http://127.0.0.1:8891` in `.env`.
 Restart the reader after editing its configuration.
 
@@ -153,7 +159,7 @@ variables take precedence. The Qwen launcher uses the shell variables described 
 
 | Variable | Default without an override | Meaning |
 | --- | --- | --- |
-| `HOST` | `0.0.0.0` | The sample file sets `127.0.0.1` for access from this computer only. |
+| `HOST` | `127.0.0.1` with `./start.sh` | The sample file also limits access to this computer. Bare `mise run start` defaults to `0.0.0.0` without a setting. |
 | `PORT` | `3000` | Browser-facing port |
 | `ACCESS_PASSCODE` | Unset | Require a passcode on all devices. Use a long, unique value of at least six characters. |
 | `QWEN_URL` | `http://127.0.0.1:8890` | Origin of the private speech service |
@@ -242,7 +248,7 @@ mise install
 mise x -- pnpm install --frozen-lockfile
 mise run setup-qwen
 mise run build
-mise run qwen ::: start
+./start.sh
 ```
 
 If the checkout predates a repository history reset, clone into a **new folder** and

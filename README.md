@@ -56,15 +56,15 @@ mise install
 mise x -- pnpm install --frozen-lockfile
 test -f .env || cp .env.example .env
 mise run setup-qwen
-mise run build
 ```
 
 ### Start or restart
 
-From the Readhouse repository, start both services together. Leave this terminal running.
+From the Readhouse folder, start the reader and local Qwen3-TTS together. The first
+launch builds the reader. Leave this terminal running.
 
 ```bash
-mise run qwen ::: start
+./start.sh
 ```
 
 1. Open [Settings](http://127.0.0.1:3000/settings). Check **Qwen3-TTS → Connected**.
@@ -74,8 +74,8 @@ mise run qwen ::: start
 3. Open the [Library](http://127.0.0.1:3000/), choose **Add a book** and paste a short
    paragraph. Open the book and press **Play**.
 
-Press **Ctrl+C** in the terminal to stop both services. Next time, only the start command
-is needed. The sample configuration limits access to this computer. See the
+Press **Ctrl+C** in the terminal to stop both services. Run `./start.sh` again to restart.
+The launcher defaults to this computer only. See the
 [network guide](docs/setup.md#listen-on-a-phone) to use another device.
 
 ## Use your own voice
