@@ -1,0 +1,61 @@
+node_modules
+
+# Output
+/.svelte-kit
+/build
+/coverage
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.*
+!.env.example
+mise.local.toml
+.mise.local.toml
+
+# Vite
+vite.config.ts.timestamp-*
+
+# Playwright
+/test-results
+/playwright-report
+/blob-report
+
+# App data (library database, generated audio)
+/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+secret.key
+
+# Local speech installations, model weights and reference recordings
+.venv/
+/models/
+/voices/
+/qwen/models/
+/qwen/voices/
+*.safetensors
+*.pt
+*.pth
+*.wav
+!/static/silence.wav
+*.m4a
+
+# Personal imports and repository backups
+/*.html
+/*.epub
+*.bundle
+
+# Local tooling
+.ai/
+.codex/
+.agents/
+.aws/
+__pycache__/
+.claude/
+.aider*
+/.e2e

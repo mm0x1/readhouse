@@ -1,0 +1,149 @@
+"""Exercise the real HTTP and audio boundary without a GPU or model downloads."""
+import io
+import os
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import soundfile as sf
+import torch
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+import server
+
+
+class FakeModel:
+    def __init__(self):
+        self.model = self
+        self.talker = torch.nn.Identity()
+        self.prompts = []
+        self.requests = []
+
+    def get_supported_speakers(self):
+        return ["ryan"]
+
+    def create_voice_clone_prompt(self, ref_audio, ref_text):
+        self.prompts.append((ref_audio, ref_text))
+        return "clone prompt"
+
+    def speak(self, **kwargs):
+        self.talker(torch.zeros(1))
+        self.requests.append(kwargs)
+        return [np.full(24000, 0.125, dtype=np.float32)], 24000
+
+    generate_custom_voice = speak
+    generate_voice_clone = speak
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(directory) / "Test.wav"
+        self.samples = np.full((44100, 2), 0.25)
+        sf.write(self.path, self.samples, 44100)
+        self.transcript = self.path.with_suffix(".txt")
+        self.transcript.write_text("A short line.")
+        self.enterContext(patch.dict(os.environ, QWEN_VOICES_DIR=directory))
+        self.models = {"CustomVoice": FakeModel(), "Base": FakeModel()}
+        self.enterContext(patch.object(server, "load_model", self.models.__getitem__))
+        self.client = self.enterContext(TestClient(server.app))
+        response = self.client.get("/v1/voices")
+        self.assertEqual(response.json()["engine"], "qwen3")
+        self.profiles = {v["id"]: v for v in response.json()["voices"]}
+
+    def request(self, name="ryan", **changes):
+        profile = self.profiles[name]
+        return dict(
+            text="A new passage.", voice=name, model=profile["model"],
+            revision=profile["revision"], language="en", instructions="",
+            temperature=None, repetitionPenalty=None,
+        ) | changes
+
+    def test_preset_and_wave(self):
+        body = self.request(instructions="Warm", temperature=0.8, repetitionPenalty=1.1)
+        response = self.client.post("/v1/speech", json=body)
+        self.assertEqual(response.headers["content-type"], "audio/wav")
+        with sf.SoundFile(io.BytesIO(response.content)) as wav:
+            self.assertEqual((wav.samplerate, wav.channels, wav.subtype), (24000, 1, "PCM_16"))
+            self.assertEqual(wav.frames, 24000)
+        self.assertEqual(self.models["CustomVoice"].requests, [dict(
+            text="A new passage.", language="English", speaker="ryan", instruct="Warm",
+            temperature=0.8, repetition_penalty=1.1
+        )])
+
+    def test_prompt_is_reused_and_not_exposed(self):
+        model = self.models["Base"]
+        for _ in range(2):
+            response = self.client.post("/v1/speech", json=self.request("clone:Test"))
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(model.prompts), 1)
+        (mono, rate), text = model.prompts[0]
+        self.assertEqual((mono.shape, rate, text), ((44100,), 44100, "A short line."))
+        self.assertEqual(model.requests[0], dict(
+            text="A new passage.", language="English", voice_clone_prompt="clone prompt"
+        ))
+        self.assertEqual(set(self.profiles["clone:Test"]), {"id", "model", "revision"})
+
+    def test_reference_identity_includes_sound_and_transcript(self):
+        original = server.load_reference(self.path)[2]
+        self.transcript.write_text("A different line.")
+        changed = server.load_reference(self.path)[2]
+        self.assertNotEqual(original, changed)
+        sf.write(self.path, self.samples * 2, 44100)
+        self.assertNotEqual(changed, server.load_reference(self.path)[2])
+        self.transcript.write_text("")
+        with self.assertRaises(ValueError):
+            server.load_reference(self.path)
+
+    def test_bad_requests_never_generate(self):
+        for params in (dict(model="Base"), dict(revision="changed"), dict(voice="missing")):
+            response = self.client.post("/v1/speech", json=self.request(**params))
+            self.assertEqual(response.status_code, 409)
+        for body in (self.request("clone:Test", instructions="Fast"), self.request(language="xx"),
+                     self.request(text=" "), self.request(text="x" * 1001),
+                     self.request(voice_path="/tmp/input.wav")):
+            self.assertEqual(self.client.post("/v1/speech", json=body).status_code, 422)
+        self.assertEqual(self.models["CustomVoice"].requests, [])
+        self.assertEqual(self.models["Base"].requests, [])
+
+    def test_stop_removes_hook_and_next_request_works(self):
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(HTTPException) as caught:
+            server.app.state.synth.generate(server.Speech(**self.request()), stop)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(self.client.post("/v1/speech", json=self.request()).status_code, 200)
+
+
+class PathTests(unittest.TestCase):
+    def paths(self, **overrides):
+        # This command must work on a fresh machine with no installed service.
+        script = Path(__file__).with_name("manage.sh")
+        result = subprocess.run(
+            ["bash", str(script), "paths"], text=True, capture_output=True, check=True,
+            env={"HOME": "/example", "PATH": os.environ["PATH"], **overrides},
+        )
+        return dict(line.split(": ", 1) for line in result.stdout.splitlines())
+
+    def test_default_data_home(self):
+        root = "/example/.local/share/readhouse/qwen3"
+        self.assertEqual(self.paths(), {
+            "Installation": root, "Models": root + "/models",
+            "Voices": root + "/voices", "Python": root + "/.venv/bin/python",
+        })
+        self.assertEqual(self.paths(XDG_DATA_HOME="relative"), self.paths())
+        self.assertEqual(self.paths(XDG_DATA_HOME="/data")["Models"], "/data/readhouse/qwen3/models")
+
+    def test_explicit_folders_take_precedence(self):
+        paths = self.paths(XDG_DATA_HOME="/data", READHOUSE_QWEN_HOME="/custom root",
+                           QWEN_VOICES_DIR="/my voices")
+        self.assertEqual(paths["Voices"], "/my voices")
+        self.assertEqual(paths["Python"], "/custom root/.venv/bin/python")
+        self.assertEqual(paths["Models"], "/custom root/models")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.paths(READHOUSE_QWEN_HOME="relative")

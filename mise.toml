@@ -1,0 +1,70 @@
+[tools]
+node = "26"
+pnpm = "12.16.1"
+gitleaks = "8.30.1"
+
+[tasks.setup]
+description = "Install dependencies, test browsers and the pre-push hook"
+run = [
+  "pnpm install",
+  "pnpm exec playwright install chromium webkit",
+  "git config core.hooksPath .githooks",
+]
+
+[tasks.dev]
+description = "Dev server (needs Qwen3-TTS, or run `mise run fake-qwen` alongside)"
+run = "pnpm dev --host"
+
+[tasks.setup-qwen]
+description = "Install the local CUDA service and pinned Qwen3-TTS models"
+run = "bash qwen/manage.sh setup"
+
+[tasks.qwen-paths]
+description = "Show where Qwen stores models, voice files and its Python environment"
+run = "bash qwen/manage.sh paths"
+
+[tasks.qwen]
+description = "Run the Qwen3-TTS service on loopback"
+run = "bash qwen/manage.sh start"
+
+[tasks.test-qwen]
+description = "Test the Qwen service without loading GPU models"
+run = "bash qwen/manage.sh test"
+
+[tasks.fake-qwen]
+description = "A fake Qwen3-TTS on port 8890 for UI work without a GPU"
+run = "node tests/fake-qwen.ts 8890"
+
+[tasks.build]
+run = "pnpm build"
+
+[tasks.start]
+description = "Run the production build (reads .env)"
+# Readhouse caps every request body itself (UPLOAD_MAX_MB for books); adapter-node's own 512 KB
+# default would refuse most EPUBs before Readhouse sees them.
+env = { BODY_SIZE_LIMIT = "Infinity" }
+run = "node --env-file-if-exists=.env build"
+
+[tasks.check]
+description = "The full quality gate: also the pre-push hook and CI"
+run = [
+  "pnpm check",
+  "pnpm lint",
+  "pnpm exec vitest run",
+  "pnpm audit --prod",
+  "gitleaks git --no-banner --redact",
+  "pnpm exec playwright test",
+]
+
+[tasks.audit]
+description = "Audit all dependencies, including build tools (informational)"
+run = "pnpm audit"
+
+[tasks."visual:update"]
+description = "Refresh the visual regression baselines (review the new screenshots first)"
+run = "pnpm exec playwright test --project='visual-*' --update-snapshots"
+
+[tasks.screenshots]
+description = "Retake the README screenshots in docs/screenshots (review them before committing)"
+env = { SHOTS = "1" }
+run = "pnpm exec playwright test --project='readme-*'"

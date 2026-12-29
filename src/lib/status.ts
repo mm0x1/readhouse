@@ -1,0 +1,27 @@
+import * as v from 'valibot';
+import { CloneId, SPEAKERS } from './settings.js';
+
+const revision = v.pipe(v.string(), v.regex(/^[a-f0-9]{40,64}$/));
+const VoiceSchema = v.variant('model', [
+	v.object({ id: v.picklist(SPEAKERS), model: v.literal('CustomVoice'), revision }),
+	v.object({ id: CloneId, model: v.literal('Base'), revision })
+]);
+export const CatalogSchema = v.object({
+	engine: v.literal('qwen3'),
+	voices: v.pipe(
+		v.array(VoiceSchema),
+		v.minLength(1),
+		v.check((voices) => new Set(voices.map(({ id }) => id)).size === voices.length)
+	)
+});
+
+export type QwenVoice = v.InferOutput<typeof VoiceSchema>;
+
+export type ServerStatus = {
+	readonly qwen: {
+		readonly error: string | null;
+		readonly voices: readonly QwenVoice[];
+	};
+	readonly uploadMaxBytes: number;
+	readonly pending: number;
+};

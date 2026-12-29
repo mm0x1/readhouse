@@ -1,0 +1,136 @@
+# Readhouse
+
+Readhouse is a self-hosted ebook reader that reads aloud with
+[Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS). Add an EPUB, a plain text file, or a
+pasted chapter. Press **Play** to start listening while Readhouse prepares the next few
+passages. Pick up where you left off on another device.
+
+[Install and run](#install-and-run) · [Add a voice](#use-your-own-voice) ·
+[Listen on a phone](docs/setup.md#listen-on-a-phone) · [Troubleshooting](docs/setup.md#troubleshooting)
+
+<p>
+  <img src="docs/screenshots/phone-library.png" width="260" alt="Library with a book to continue and a shelf of other titles">
+  <img src="docs/screenshots/phone-reader.png" width="260" alt="Pride and Prejudice with the spoken passage highlighted">
+  <img src="docs/screenshots/phone-find.png" width="260" alt="Search results in Contents with the matching words underlined">
+</p>
+
+## What you can do
+
+- Read DRM-free EPUBs, text files and Archive of Our Own (AO3) downloads. Search the book
+  from **Contents** or tap a paragraph to listen from there.
+- Preview nine built-in voices, give the narrator reading directions, or clone a voice
+  from a recording and transcript. Qwen3-TTS is the only speech backend.
+- Adjust playback speed, set a sleep timer and follow the highlighted passage. Reading
+  preferences stay on each device. Books, progress and voice settings are shared.
+- Prepare an entire audiobook on the server or save individual chapters to a phone for
+  offline listening.
+
+When both services run on the same computer, speech generation stays local. No cloud TTS
+account is required. Access from a phone still requires a connection to the reader unless
+you have saved the chapter for offline listening.
+
+![Desktop reader with the chapter list beside the current passage](docs/screenshots/desktop-reader.png)
+
+## Install and run
+
+The bundled speech service targets **Linux with a CUDA-capable NVIDIA GPU**, BF16 support
+and a driver compatible with [PyTorch’s CUDA 12.8 build](https://pytorch.org/get-started/previous-versions/).
+Install Git, Bash, [mise](https://mise.jdx.dev/getting-started.html) and
+[uv](https://docs.astral.sh/uv/getting-started/installation/). [FFmpeg](https://ffmpeg.org/download.html)
+is optional for smaller AAC files and required for KOReader PCM output.
+
+If you already have a compatible speech service, follow the
+[reader-only instructions](docs/setup.md#use-an-existing-speech-service).
+
+### First install
+
+Run these commands in a terminal. Review [mise.toml](mise.toml) before trusting it.
+The first setup downloads Python packages and both 1.7B models. Allow time and disk space
+for several gigabytes of downloads.
+
+```bash
+git clone https://github.com/mm0x1/readhouse.git
+cd readhouse
+mise trust
+mise install
+mise x -- pnpm install --frozen-lockfile
+test -f .env || cp .env.example .env
+mise run setup-qwen
+mise run build
+```
+
+### Start or restart
+
+From the Readhouse repository, start both services together. Leave this terminal running.
+
+```bash
+mise run qwen ::: start
+```
+
+1. Open [Settings](http://127.0.0.1:3000/settings). Check **Qwen3-TTS → Connected**.
+   If the models are still loading, choose **Retry connection** once startup finishes.
+2. Select a voice and language. Try **Hear this voice**, then **Save voice** if you made
+   changes. Ryan and English are the defaults.
+3. Open the [Library](http://127.0.0.1:3000/), choose **Add a book** and paste a short
+   paragraph. Open the book and press **Play**.
+
+Press **Ctrl+C** in the terminal to stop both services. Next time, only the start command
+is needed. The sample configuration limits access to this computer. See the
+[network guide](docs/setup.md#listen-on-a-phone) to use another device.
+
+## Use your own voice
+
+Run this from the repository to find the installation, model cache, voices folder and
+Python interpreter on your system. It works before setup as well.
+
+```bash
+mise run qwen-paths
+```
+
+1. In the folder labelled **Voices**, put a recording and matching UTF-8 transcript, for
+   example `River.wav` and `River.txt`. Use a speaker you have permission to clone.
+2. Choose a clean, complete sentence with one speaker and no music. Start with 5–12 seconds.
+   Write exactly what was said, including repetitions, with natural punctuation.
+3. Restart the speech service, choose **Refresh voices** in Settings and select **River**
+   under **Cloned voices**. Preview it and save.
+
+Built-in voices use **CustomVoice** and accept optional reading directions. **Base** uses
+the delivery in the reference recording without a training step. See
+[voice requirements and examples](docs/setup.md#voice-recordings) for accepted formats,
+names and troubleshooting.
+
+![Voice settings with the Ryan preset and a sample reading direction](docs/screenshots/desktop-voice.png)
+
+## Guides
+
+- [Setup, configuration, storage, backups and updates](docs/setup.md)
+- [Readhouse Qwen3-TTS API](docs/qwen-api.md)
+- [Manual device checks](docs/device-checklist.md)
+- [Design system](DESIGN.md)
+
+## Development
+
+Run `mise run setup` to install project dependencies, the Playwright browsers and the
+pre-push hook. For UI work without a GPU, run `mise run fake-qwen ::: dev` instead of the
+production services. The fake serves silent WAVs on the speech port. Use **test data**
+when running development servers.
+
+| Command | Purpose |
+| --- | --- |
+| `mise x -- pnpm check` | Check Svelte and TypeScript |
+| `mise x -- pnpm exec vitest run` | Run unit and server tests |
+| `mise run test-qwen` | Test the speech API after `setup-qwen` without loading model weights |
+| `mise run check` | Run the full project checks including Playwright |
+| `mise run screenshots` | Recreate README images from sample books |
+
+Visual comparisons run locally. Font rendering varies by platform, so review differences
+before refreshing baselines with `mise run visual:update`. CI runs the functional browser tests.
+
+## License
+
+Readhouse is [MIT licensed](LICENSE). The separately downloaded
+[Qwen3-TTS package](https://github.com/QwenLM/Qwen3-TTS),
+[CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) and
+[Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) have their own licenses.
+
+A Motherhouse app.
