@@ -5,18 +5,21 @@ import re
 from pathlib import Path
 
 from huggingface_hub import snapshot_download
+from huggingface_hub.errors import LocalEntryNotFoundError
 
 # qwen/manage.sh sets the same paths for setup, serving and tests.
 REVISIONS = {
     "CustomVoice": "0c0e3051f131929182e2c023b9537f8b1c68adfe",
     "Base": "fd4b254389122332181a7c3db7f27e918eec64e3",
 }
+# Voice design is an optional, separate GUI. Never load it in the speech server.
+DESIGN_REVISION = "5ecdb67327fd37bb2e042aab12ff7391903235d3"
 
 
 def model_path(name: str, *, download=False) -> str:
     return snapshot_download(
         "Qwen/Qwen3-TTS-12Hz-1.7B-" + name,
-        revision=REVISIONS[name],
+        revision=DESIGN_REVISION if name == "VoiceDesign" else REVISIONS[name],
         cache_dir=Path(os.environ["READHOUSE_QWEN_HOME"]) / "models",
         allow_patterns=["*.json", "*.safetensors", "*.txt"],
         local_files_only=not download,
@@ -44,5 +47,15 @@ def trained_models():
 
 
 if __name__ == "__main__":
-    for name in REVISIONS:
-        print(model_path(name, download=True))
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--voice-design", action="store_true")
+    parser.add_argument("--download", action="store_true")
+    args = parser.parse_args()
+    for name in (["VoiceDesign"] if args.voice_design else REVISIONS):
+        try:
+            print(model_path(name, download=args.download))
+        except LocalEntryNotFoundError:
+            setup = "setup-voice-design" if args.voice_design else "setup-qwen"
+            raise SystemExit(f"Missing {name} model. Run mise run {setup} first.") from None

@@ -14,6 +14,7 @@ import torch
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+import models
 import server
 
 
@@ -149,6 +150,19 @@ class ServiceTests(unittest.TestCase):
 
 
 class PathTests(unittest.TestCase):
+    def test_voice_design_is_optional_and_offline_at_launch(self):
+        self.assertNotIn("VoiceDesign", models.REVISIONS)
+        with patch.dict(os.environ, READHOUSE_QWEN_HOME="/example"), \
+                patch.object(models, "snapshot_download") as download:
+            models.model_path("VoiceDesign")
+            args = download.call_args
+            self.assertEqual(args.args[0], "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign")
+            self.assertRegex(args.kwargs["revision"], r"^[a-f0-9]{40}$")
+            self.assertEqual(args.kwargs["cache_dir"], Path("/example/models"))
+            self.assertTrue(args.kwargs["local_files_only"])
+            models.model_path("VoiceDesign", download=True)
+            self.assertFalse(download.call_args.kwargs["local_files_only"])
+
     def paths(self, **overrides):
         # This command must work on a fresh machine with no installed service.
         script = Path(__file__).with_name("manage.sh")

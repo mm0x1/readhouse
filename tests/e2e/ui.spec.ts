@@ -684,10 +684,12 @@ test('switching Qwen models previews the unsaved voice and keeps saved settings'
 	};
 	expect(await sample()).toMatchObject({ voice: 'ryan', instructions: 'Softly.' });
 	await voice.selectOption('clone:River');
+	await expect(page.locator('#voice-settings strong')).toHaveText('Base');
 	await expect(page.getByText(/Connected.*Base/)).toBeVisible();
 	await expect(style).toHaveCount(0);
 	expect(await sample()).toMatchObject({ voice: 'clone:River', instructions: '' });
 	await voice.selectOption('trained:Cedar');
+	await expect(page.locator('#voice-settings strong')).toHaveText('Cedar');
 	await expect(voice.locator('optgroup[label="Trained voices"] option:checked')).toHaveText(
 		'Cedar'
 	);

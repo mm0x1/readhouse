@@ -27,6 +27,14 @@ run = "bash qwen/manage.sh paths"
 description = "Run the Qwen3-TTS service on loopback"
 run = "bash qwen/manage.sh start"
 
+[tasks.setup-voice-design]
+description = "Download the optional Qwen VoiceDesign model after setup-qwen"
+run = "bash qwen/manage.sh setup-voice-design"
+
+[tasks.voice-design]
+description = "Run Qwen's local voice design demo on loopback port 8000"
+run = "bash qwen/manage.sh voice-design"
+
 [tasks.test-qwen]
 description = "Test the Qwen service without loading GPU models"
 run = "bash qwen/manage.sh test"

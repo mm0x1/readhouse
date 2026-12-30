@@ -223,11 +223,19 @@
 				</Button>
 			{/if}
 		</div>
-		{#if voice.voice.startsWith('trained:')}
-			<p class="note">This voice uses its own locally trained model.</p>
-		{:else if voice.voice.startsWith('clone:')}
-			<p class="note">Base uses the tone and pacing of your reference recording.</p>
-		{:else}
+		{#if profile}
+			<p class="note" aria-live="polite">
+				Model <strong>{profile.model}</strong> &middot;
+				{#if profile.id.startsWith('trained:')}
+					This voice uses its own trained checkpoint.
+				{:else if profile.id.startsWith('clone:')}
+					Cloned voices share this model. Each uses its own recording and transcript.
+				{:else}
+					Selected automatically for built-in voices.
+				{/if}
+			</p>
+		{/if}
+		{#if acceptsDirections(voice.voice)}
 			<TextField
 				id="instructions"
 				label="Reading style"

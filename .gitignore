@@ -38,16 +38,27 @@ secret.key
 /voices/
 /qwen/models/
 /qwen/voices/
+/.cache/huggingface/
 *.safetensors
+*.ckpt
+*.gguf
+*.onnx
+pytorch_model*.bin
 *.pt
 *.pth
 *.wav
 !/static/silence.wav
 *.m4a
+*.aac
+# SvelteKit routes can be directories ending in .aac.
+!*.aac/
+*.flac
+*.mp3
 
 # Personal imports and repository backups
 /*.html
 /*.epub
+/*.zip
 *.bundle
 
 # Local tooling
