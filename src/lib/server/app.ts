@@ -20,7 +20,7 @@ import { Library } from './library.js';
 import { SettingsStore } from './settings.js';
 import { Preparer } from './prepare.js';
 import { Speech } from './speech.js';
-import { findPcmDecoder, findTranscoder, type PcmDecoder } from './transcode.js';
+import { findFfmpeg, type Ffmpeg } from './transcode.js';
 
 export interface Config {
 	dataDir: string;
@@ -37,8 +37,8 @@ export interface Services {
 	/** Whole books prepared ahead with the settings of that moment. */
 	preparer: Preparer;
 	access: Access;
-	/** Decodes cached audio for the KOReader plugin; null without ffmpeg. */
-	pcm: Promise<PcmDecoder | null>;
+	/** Shared by compression, native streaming and the KOReader plugin. */
+	ffmpeg: Promise<Ffmpeg | null>;
 }
 
 export function createServices(options: {
@@ -56,12 +56,13 @@ export function createServices(options: {
 	const qwen = new Qwen(options.qwenUrl, options.fetch);
 
 	const library = new Library(db);
+	const ffmpeg = findFfmpeg();
 	const speech = new Speech({
 		db,
 		qwen,
 		dir: join(dataDir, 'audio'),
 		maxCacheBytes: options.audioCacheMaxBytes,
-		transcoder: findTranscoder(options.audioFormat)
+		transcoder: options.audioFormat === 'auto' ? ffmpeg : undefined
 	});
 
 	return {
@@ -76,7 +77,7 @@ export function createServices(options: {
 		speech,
 		preparer: new Preparer(db, library, speech),
 		access: new Access(options.passcode, dataDir),
-		pcm: findPcmDecoder()
+		ffmpeg
 	};
 }
 

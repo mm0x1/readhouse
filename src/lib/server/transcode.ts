@@ -9,8 +9,10 @@
  * ffmpeg is spawned with an argument list (no shell), on file paths Readhouse chose itself.
  */
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
+import { promisify } from 'node:util';
+import type { CachedAudio } from './speech.js';
 
 const PROBE_TIMEOUT_MS = 5_000;
 const TRANSCODE_TIMEOUT_MS = 120_000;
@@ -39,7 +41,10 @@ function run(binary: string, args: string[], timeout: number): Promise<void> {
 	});
 }
 
-class FfmpegAac implements Transcoder {
+/** Raw audio for the KOReader plugin, signed 16-bit little-endian mono samples. */
+export const PCM_RATE = 22050;
+
+export class Ffmpeg implements Transcoder {
 	readonly mime = 'audio/mp4';
 
 	constructor(private readonly binary: string) {}
@@ -71,22 +76,21 @@ class FfmpegAac implements Transcoder {
 			TRANSCODE_TIMEOUT_MS
 		);
 	}
-}
+	/** Packed AAC for native HLS. Reuse the cached AAC frames without a second lossy encode. */
+	async aac(audio: CachedAudio, signal: AbortSignal): Promise<Buffer> {
+		const codec =
+			audio.mime === 'audio/mp4'
+				? ['-c:a', 'copy']
+				: ['-ac', '1', '-ar', '24000', '-c:a', 'aac', '-b:a', '48k'];
+		const { stdout } = await promisify(execFile)(
+			this.binary,
+			['-v', 'error', '-nostdin', '-i', audio.path, '-vn', ...codec, '-f', 'adts', 'pipe:1'],
+			{ encoding: 'buffer', signal, timeout: TRANSCODE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }
+		);
+		return stdout;
+	}
 
-/**
- * The raw audio a KOReader Kindle can play: its GStreamer has no decoders, so it gets signed
- * 16-bit little-endian mono samples at this rate, with no header.
- */
-export const PCM_RATE = 22050;
-
-export interface PcmDecoder {
 	/** Streams `input` decoded to raw PCM; aborting `signal` stops ffmpeg. */
-	decode(input: string, signal: AbortSignal): ReadableStream<Uint8Array>;
-}
-
-class FfmpegPcm implements PcmDecoder {
-	constructor(private readonly binary: string) {}
-
 	decode(input: string, signal: AbortSignal): ReadableStream<Uint8Array> {
 		const child = spawn(
 			this.binary,
@@ -119,25 +123,11 @@ class FfmpegPcm implements PcmDecoder {
 	}
 }
 
-async function hasFfmpeg(binary: string): Promise<boolean> {
+export async function findFfmpeg(binary = 'ffmpeg'): Promise<Ffmpeg | null> {
 	try {
 		await run(binary, ['-hide_banner', '-loglevel', 'error', '-version'], PROBE_TIMEOUT_MS);
-		return true;
+		return new Ffmpeg(binary);
 	} catch {
-		return false;
+		return null;
 	}
-}
-
-/** An AAC transcoder if `mode` allows it and ffmpeg is installed, otherwise null. */
-export async function findTranscoder(
-	mode: 'auto' | 'original',
-	binary = 'ffmpeg'
-): Promise<Transcoder | null> {
-	if (mode === 'original') return null;
-	return (await hasFfmpeg(binary)) ? new FfmpegAac(binary) : null;
-}
-
-/** A PCM decoder if ffmpeg is installed, otherwise null. Independent of `AUDIO_FORMAT`. */
-export async function findPcmDecoder(binary = 'ffmpeg'): Promise<PcmDecoder | null> {
-	return (await hasFfmpeg(binary)) ? new FfmpegPcm(binary) : null;
 }

@@ -9,10 +9,10 @@ import type { RequestHandler } from './$types';
  * decodes, so playback can start at once; nothing is stored.
  */
 export const GET: RequestHandler = async ({ params, request }) => {
-	const { speech, pcm } = app();
+	const { speech, ffmpeg } = app();
 	const audio = speech.cached(params.hash);
 	if (!audio) error(404, 'No such audio.');
-	const decoder = await pcm;
+	const decoder = await ffmpeg;
 	if (!decoder) error(501, 'Playing on a Kindle needs ffmpeg on the Readhouse computer.');
 	return new Response(decoder.decode(audio.path, request.signal), {
 		headers: {

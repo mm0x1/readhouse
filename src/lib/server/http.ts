@@ -64,3 +64,42 @@ export async function readJson<T extends v.GenericSchema>(
 
 export const NO_STORE = { 'cache-control': 'no-store' } as const;
 export const IMMUTABLE = { 'cache-control': 'private, max-age=31536000, immutable' } as const;
+
+/** Both cached files and packed audio may receive byte-range probes from iOS. */
+export function audioResponse(
+	request: Request,
+	size: number,
+	headers: Readonly<Record<string, string>>,
+	read: (start: number, end: number) => BodyInit
+) {
+	const common = { ...headers, 'accept-ranges': 'bytes' };
+	const range = request.headers.get('range');
+	if (!range) {
+		return new Response(read(0, size - 1), {
+			headers: { ...common, 'content-length': String(size) }
+		});
+	}
+	const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+	let start = match?.[1] ? Number(match[1]) : NaN;
+	let end = match?.[2] ? Number(match[2]) : size - 1;
+	if (match && !match[1] && match[2]) {
+		// "bytes=-500": the last 500 bytes.
+		start = Math.max(0, size - Number(match[2]));
+		end = size - 1;
+	}
+	if (!Number.isInteger(start) || !Number.isInteger(end) || start > end || start >= size) {
+		return new Response(null, {
+			status: 416,
+			headers: { ...common, 'content-range': `bytes */${size}` }
+		});
+	}
+	end = Math.min(end, size - 1);
+	return new Response(read(start, end), {
+		status: 206,
+		headers: {
+			...common,
+			'content-length': String(end - start + 1),
+			'content-range': `bytes ${start}-${end}/${size}`
+		}
+	});
+}
