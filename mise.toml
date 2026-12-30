@@ -35,6 +35,10 @@ run = "bash qwen/manage.sh setup-voice-design"
 description = "Run Qwen's local voice design demo on loopback port 8000"
 run = "bash qwen/manage.sh voice-design"
 
+[tasks.setup-cast]
+description = "Install optional speaker detection for a full cast after setup-qwen"
+run = "bash qwen/manage.sh setup-cast"
+
 [tasks.test-qwen]
 description = "Test the Qwen service without loading GPU models"
 run = "bash qwen/manage.sh test"

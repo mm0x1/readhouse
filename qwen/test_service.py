@@ -2,6 +2,7 @@
 import io
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -147,6 +148,36 @@ class ServiceTests(unittest.TestCase):
             server.app.state.synth.generate(server.Speech(**self.request()), stop)
         self.assertEqual(caught.exception.status_code, 409)
         self.assertEqual(self.client.post("/v1/speech", json=self.request()).status_code, 200)
+
+
+    def install_cast(self, script):
+        """Stand in for the cast environment with a small program that gets the same job."""
+        python = self.path.parent / "cast" / ".venv" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.write_text(f"#!{sys.executable}\n{script}")
+        python.chmod(0o755)
+
+    def test_cast_is_optional(self):
+        body = {"text": "Hello.", "quotes": []}
+        self.assertEqual(self.client.post("/v1/cast", json=body).status_code, 501)
+
+    def test_cast_runs_in_its_own_process_and_answers(self):
+        self.install_cast(
+            "import json, os, sys\njob = json.load(sys.stdin)\n"
+            "print(json.dumps({'characters': [], 'speakers': [None] * len(job['quotes']), 'home': os.environ['HOME']}))"
+        )
+        response = self.client.post("/v1/cast", json={"text": '"Yes." "No."', "quotes": [[0, 6], [7, 12]]})
+        self.assertEqual(response.headers["content-type"], "application/json")
+        self.assertEqual(response.json()["speakers"], [None, None])
+        self.assertEqual(response.json()["home"], str(self.path.parent / "cast"))
+
+    def test_cast_reports_failure_and_checks_its_input(self):
+        self.install_cast("raise SystemExit(1)")
+        self.assertIn("error", self.client.post("/v1/cast", json={"text": "Hi.", "quotes": []}).json())
+        for body in ({"text": "", "quotes": []}, {"text": "Hi.", "quotes": [[0, 9]]},
+                     {"text": "Hi.", "quotes": [[2, 1]]}, {"text": "Hi.", "quotes": [[0]]},
+                     {"text": "Hi.", "quotes": [], "path": "/tmp"}):
+            self.assertEqual(self.client.post("/v1/cast", json=body).status_code, 422)
 
 
 class PathTests(unittest.TestCase):

@@ -70,6 +70,27 @@ catalog. A changed or missing voice returns HTTP 409 before synthesis.
 - Use one worker. Each process has its own model memory and lock. The service provides no
   network authentication. Keep it private and put remote access controls on Readhouse.
 
+## POST /v1/cast
+
+Finds who says each quotation in a book. It needs `mise run setup-cast` and returns HTTP 501
+without it.
+
+```json
+{ "text": "\u201cYes,\u201d said Anna.", "quotes": [[0, 6]] }
+```
+
+- Send the whole book as one text of up to 12 million characters, and each quotation as its
+  start and end in Unicode code points, end exclusive and in order. Places outside the text
+  return HTTP 422.
+- Success is `{"characters": [{"id": 3, "name": "Anna", "lines": 1}], "speakers": [3]}`.
+  Characters come with the most lines first. A name is null when the book never gives one.
+  `speakers` has one entry per quotation, null when the service is less than 70% sure.
+- The response starts at once and sends spaces while it works, which JSON allows, so that a
+  long scan is not taken for a dead connection. A scan that fails ends with an `error` field.
+- [cast.py](../qwen/cast.py) runs as a separate process with its own Python environment. It
+  uses up to 6 GB of GPU memory, or `CAST_MEMORY_GB`, loads one model at a time and exits when
+  done. One book is scanned at a time. Closing the request stops it.
+
 ## Reader routes
 
 The reader serves `GET /api/status` with `qwen.voices` and `qwen.error`. The Settings form

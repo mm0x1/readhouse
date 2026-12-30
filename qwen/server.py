@@ -7,6 +7,7 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
@@ -16,6 +17,7 @@ import soundfile as sf
 import torch
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from models import REVISIONS, model_path, trained_models
@@ -37,6 +39,12 @@ class Speech(BaseModel):
     language: str
     temperature: float | None = Field(ge=0.1, le=1.0)
     repetitionPenalty: float | None = Field(ge=1.0, le=2.0)
+
+
+class Book(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    text: str = Field(min_length=1, max_length=12_000_000)
+    quotes: list[Annotated[list[int], Field(min_length=2, max_length=2)]] = Field(max_length=200_000)
 
 
 def load_model(name: str):
@@ -147,6 +155,7 @@ class Synthesizer:
 async def lifespan(app: FastAPI):
     app.state.synth = Synthesizer()
     app.state.gpu = asyncio.Lock()
+    app.state.casting = asyncio.Lock()
     yield
 
 
@@ -156,6 +165,50 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 @app.get("/v1/voices")
 async def voices():
     return {"engine": "qwen3", "voices": list(app.state.synth.voices.values())}
+
+
+def cast_home():
+    return Path(os.environ["READHOUSE_QWEN_HOME"]) / "cast"
+
+
+def cast_python():
+    return cast_home() / ".venv" / "bin" / "python"
+
+
+async def scan(job: bytes):
+    """Speaker detection has its own process: when it ends, its models leave the GPU."""
+    home = cast_home()
+    async with app.state.casting:
+        process = await asyncio.create_subprocess_exec(
+            str(cast_python()), str(Path(__file__).with_name("cast.py")),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            env=os.environ | {
+                "HOME": str(home), "HF_HOME": str(home / "hf"), "HF_HUB_OFFLINE": "1",
+                "PYTHONPATH": str(home / "source" / "ModernBookNLP"), "TOKENIZERS_PARALLELISM": "false",
+            },
+        )
+        work = asyncio.create_task(process.communicate(job))
+        try:
+            while not work.done():
+                await asyncio.wait([work], timeout=5)
+                # JSON allows leading spaces. They keep a long scan from looking like a dead connection.
+                yield b" "
+            answer, _ = await work
+            yield answer if process.returncode == 0 else b'{"error": "scan failed"}'
+        finally:
+            work.cancel()
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+
+@app.post("/v1/cast")
+async def cast(data: Book):
+    if not cast_python().is_file():
+        raise HTTPException(501, "Run mise run setup-cast")
+    if any(not 0 <= start < end <= len(data.text) for start, end in data.quotes):
+        raise HTTPException(422, "Quotations must lie inside the text")
+    return StreamingResponse(scan(data.model_dump_json().encode()), media_type="application/json")
 
 
 @app.post("/v1/speech")

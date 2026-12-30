@@ -12,6 +12,11 @@ if [[ "$READHOUSE_QWEN_HOME" != /* || "$QWEN_VOICES_DIR" != /* ]]; then
 fi
 python="$READHOUSE_QWEN_HOME/.venv/bin/python"
 
+# Speaker detection for a full cast is optional and has its own environment.
+cast="$READHOUSE_QWEN_HOME/cast"
+cast_source=https://github.com/gasmichel/ModernBookNLP_QA
+cast_revision=84f1f34f6f0ec7c6e9c558b4371e61ea2354d95b
+
 case "${1:-}" in
     paths)
         printf 'Installation: %s\nModels: %s/models\nVoices: %s\nPython: %s\n' \
@@ -38,8 +43,8 @@ case "${1:-}" in
         fi
         exec "$python" "$here/server.py"
         ;;
-    setup) ;;
-    *) echo "Usage: bash qwen/manage.sh {setup|start|test|paths|setup-voice-design|voice-design}" >&2; exit 2 ;;
+    setup|setup-cast) ;;
+    *) echo "Usage: bash qwen/manage.sh {setup|setup-cast|start|test|paths|setup-voice-design|voice-design}" >&2; exit 2 ;;
 esac
 
 # The regular setup installs only the models used by the reader.
@@ -48,6 +53,26 @@ if ! command -v uv >/dev/null 2>&1; then
     exit 1
 fi
 mkdir -p "$READHOUSE_QWEN_HOME" "$QWEN_VOICES_DIR"
+if [[ "$1" == setup-cast ]]; then
+    export UV_HTTP_TIMEOUT=600
+    if [[ ! -d "$cast/source/.git" ]]; then git clone --quiet --no-checkout "$cast_source" "$cast/source"; fi
+    git -C "$cast/source" checkout --quiet "$cast_revision"
+    # server.py offers a full cast once this Python exists, so it is moved into place last.
+    environment="$cast/.venv"
+    if [[ ! -x "$environment/bin/python" ]]; then
+        environment="$cast/.venv-new"
+        uv venv --clear --relocatable --python 3.12 "$environment"
+        uv pip install --python "$environment/bin/python" torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
+        uv pip install --python "$environment/bin/python" transformers==4.57.6 spacy==3.8.14 torch-geometric==2.8.0 \
+            huggingface-hub==0.36.2 safetensors networkx pandas numpy 'setuptools<81' \
+            https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+    fi
+    # Files already there are kept, so running this again completes an interrupted setup.
+    HOME="$cast" HF_HOME="$cast/hf" "$environment/bin/python" "$here/cast.py" --download
+    if [[ "$environment" != "$cast/.venv" ]]; then mv "$environment" "$cast/.venv"; fi
+    echo "Full cast is ready. Restart Qwen3-TTS, then scan a book from its Contents."
+    exit 0
+fi
 export UV_HTTP_TIMEOUT=600 UV_CONCURRENT_DOWNLOADS=3
 if [[ ! -x "$python" ]]; then
     uv venv --python 3.12 "$READHOUSE_QWEN_HOME/.venv"
