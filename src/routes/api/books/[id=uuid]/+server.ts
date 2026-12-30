@@ -23,5 +23,6 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 
 export const DELETE: RequestHandler = ({ params }) => {
 	if (!app().library.remove(params.id)) error(404, 'No such book.');
+	app().streams.closeBook(params.id);
 	return new Response(null, { status: 204 });
 };

@@ -501,6 +501,63 @@ describe('Speech', () => {
 	});
 });
 
+describe.runIf(hasFfmpeg)('Home Screen narration', () => {
+	async function open(chapterOnly = false, ahead = 1) {
+		const bookId = services.library.add({
+			...book,
+			chapters: Array.from({ length: 9 }, (_, i) => ({
+				title: String(i),
+				blocks: i === 1 ? [{ type: 'break' }] : [{ type: 'text', text: `Line ${i}.` }]
+			}))
+		});
+		const settings = DEFAULT_VOICE_SETTINGS;
+		const snapshot = await services.qwen.snapshot(settings);
+		const { id } = await services.streams.open(
+			{ bookId, chapter: 0, passage: 0, chars: 125, ahead, before: 0, chapterOnly },
+			{ settings, snapshot },
+			(await services.ffmpeg)!,
+			new AbortController().signal
+		);
+		return services.streams.get(id);
+	}
+
+	it('keeps a bounded queue driven by segment demand, including over empty chapters', async () => {
+		const before = fake.generated.length;
+		const stream = await open();
+		expect(stream.manifest().match(/\.aac/g)).toHaveLength(3);
+		const first = stream.state(0).cue;
+		expect(stream.state(first.end).cue.chapter).toBe(2);
+		expect(stream.state(99).cue.chapter).toBe(3);
+		expect(stream.manifest()).not.toContain('ENDLIST');
+		await expect(stream.segment(3)).rejects.toMatchObject({ status: 404 });
+		expect(fake.generated.length - before).toBe(3);
+		const firstAudio = await stream.segment(0);
+		await expect.poll(() => stream.state(99).cue.chapter).toBe(4);
+		expect(stream.manifest()).toContain('3.aac');
+		expect(await stream.segment(0)).toEqual(firstAudio);
+		expect(fake.generated.length - before).toBe(4);
+		services.streams.closeBook(stream.input.bookId);
+		expect(() => services.streams.get(stream.id)).toThrow();
+	});
+
+	it('stops at a chapter boundary even without player callbacks', async () => {
+		const stream = await open(true);
+		expect(stream.manifest()).toContain('#EXT-X-ENDLIST');
+		expect(stream.state(99)).toMatchObject({ failed: false, cue: { chapter: 0 } });
+		services.streams.close(stream.id);
+	});
+
+	it('lets available audio finish but distinguishes a failed generation from the end', async () => {
+		const stream = await open(false, 4);
+		fake.setFailing(true);
+		stream.manifest();
+		await expect.poll(() => stream.state(99).failed).toBe(true);
+		expect(stream.manifest()).toContain('#EXT-X-ENDLIST');
+		expect((await stream.segment(0)).toString('ascii', 0, 3)).toBe('ID3');
+		services.streams.close(stream.id);
+	});
+});
+
 describe('Preparing a whole book', () => {
 	const prose: ParsedBook = {
 		title: 'Whole',

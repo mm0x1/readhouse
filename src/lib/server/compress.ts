@@ -11,7 +11,8 @@ import { constants, createBrotliCompress, createGzip } from 'node:zlib';
 
 /** Below this, compressing saves less than it costs. */
 const MIN_BYTES = 1024;
-const COMPRESSIBLE = /^(text\/|application\/(json|javascript|manifest\+json|xml)\b)/;
+const COMPRESSIBLE =
+	/^(text\/|application\/(json|javascript|manifest\+json|xml|vnd\.apple\.mpegurl)\b)/;
 
 type Encoding = 'br' | 'gzip';
 

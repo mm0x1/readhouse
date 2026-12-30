@@ -20,6 +20,7 @@ import { Library } from './library.js';
 import { SettingsStore } from './settings.js';
 import { Preparer } from './prepare.js';
 import { Speech } from './speech.js';
+import { Streams } from './streams.js';
 import { findFfmpeg, type Ffmpeg } from './transcode.js';
 
 export interface Config {
@@ -34,6 +35,7 @@ export interface Services {
 	settings: SettingsStore;
 	qwen: Qwen;
 	speech: Speech;
+	streams: Streams;
 	/** Whole books prepared ahead with the settings of that moment. */
 	preparer: Preparer;
 	access: Access;
@@ -75,6 +77,7 @@ export function createServices(options: {
 		settings: new SettingsStore(db),
 		qwen,
 		speech,
+		streams: new Streams(library, speech),
 		preparer: new Preparer(db, library, speech),
 		access: new Access(options.passcode, dataDir),
 		ffmpeg

@@ -5,7 +5,7 @@
 
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { strToU8, zipSync } from 'fflate';
-import { lockedURL } from './books.js';
+import { hasFfmpeg, lockedURL } from './books.js';
 
 function epub(): Buffer {
 	const xhtml = (body: string) =>
@@ -347,6 +347,51 @@ test('compresses pages and JSON, never audio', async ({ request }) => {
 	expect(sound.headers()['content-encoding']).toBeUndefined();
 });
 
+test('the native playlist only exposes authorized book audio and honours time limits', async ({
+	request
+}) => {
+	const path = '/api/speech/stream';
+	const start = {
+		bookId,
+		chapter: 0,
+		passage: 0,
+		chars: 80,
+		before: 0,
+		ahead: 3,
+		chapterOnly: false
+	};
+	for (const extra of [{ before: 4 }, { ahead: 30 }, { offset: -1 }, { text: 'arbitrary' }]) {
+		expect((await request.post(path, { data: { ...start, ...extra } })).status()).toBe(400);
+	}
+	expect((await request.post(path, { data: { ...start, chapter: 7 } })).status()).toBe(404);
+	const opened = await request.post(path, { data: { ...start, offset: 0.15, seconds: 0.24 } });
+	expect(opened.status()).toBe(200);
+	const state = await opened.json();
+	if (!hasFfmpeg()) {
+		expect(state).toBeNull();
+		return;
+	}
+	expect(state).toMatchObject({ limited: true, failed: false, cue: { chapter: 0, passage: 0 } });
+	expect(state.cue.start).toBeCloseTo(-0.128, 4);
+	expect(state.cue.end).toBeCloseTo(0.256, 4);
+	const session = `${path}/${state.id}`;
+	const playlist = await request.get(`${session}/index.m3u8`);
+	expect(playlist.headers()['content-type']).toBe('application/vnd.apple.mpegurl');
+	expect(playlist.headers()['cache-control']).toContain('no-store');
+	expect(await playlist.text()).toContain('#EXTINF:0.256000,\n0.aac\n#EXT-X-ENDLIST');
+	const segment = await request.get(`${session}/0.aac`);
+	expect(segment.headers()['content-type']).toBe('audio/aac');
+	expect((await segment.body()).toString('ascii', 0, 3)).toBe('ID3');
+	const range = await request.get(`${session}/0.aac`, { headers: { range: 'bytes=0-1' } });
+	expect(range.status()).toBe(206);
+	expect(await range.body()).toEqual((await segment.body()).subarray(0, 2));
+	expect((await request.get(`${session}/1.aac`)).status()).toBe(404);
+	expect((await request.get(`${session}?time=-1`)).status()).toBe(400);
+	expect(await (await request.get(`${session}?time=0.2`)).json()).toEqual(state);
+	expect((await request.delete(session, { headers: JSON_HEADERS })).status()).toBe(204);
+	expect((await request.get(`${session}/index.m3u8`)).status()).toBe(404);
+});
+
 test('refuses to speak what is not there', async ({ request }) => {
 	const speak = (data: object) => request.post('/api/speech', { data });
 	const base = { bookId, chapter: 0, passage: 0, chars: 80, priority: 'soon' };
@@ -406,6 +451,11 @@ test.describe('with a passcode', () => {
 			headers: { origin: lockedURL() }
 		});
 		expect(speak.status()).toBe(401);
+		const stream = '/api/speech/stream';
+		expect((await request.post(stream, { data: {} })).status()).toBe(401);
+		for (const part of ['index.m3u8', '0.aac']) {
+			expect((await request.get(`${stream}/${bookId}/${part}`)).status()).toBe(401);
+		}
 		const page = await request.get('/', { maxRedirects: 0 });
 		expect(page.status()).toBe(303);
 		expect(page.headers()['location']).toBe('/unlock?next=%2F');

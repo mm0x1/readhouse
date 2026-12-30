@@ -3,11 +3,16 @@
  * texts are public domain.
  */
 
+import { spawnSync } from 'node:child_process';
 import { expect, test, type Page } from '@playwright/test';
 
 export type Theme = 'light' | 'dark' | 'sepia';
 
 export const JSON_HEADERS = { 'content-type': 'application/json' };
+
+export function hasFfmpeg() {
+	return spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+}
 
 export const PRIDE = [
 	'Chapter 1',
