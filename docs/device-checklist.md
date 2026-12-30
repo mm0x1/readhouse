@@ -126,10 +126,17 @@ titles, personal recordings, private URLs and device identifiers from public rep
 
 1. **Add to Home Screen** (iPhone: Share > Add to Home Screen; Android: install prompt or menu).
    The icon and name are right, and it opens without browser bars.
-2. Repeat **Lock screen and background** steps 1 and 2 in the installed app.
-3. *Android:* share an EPUB or .txt file from Files (or a downloads app) to Readhouse. The
+2. *iPhone:* check `ffmpeg -version` on the reader machine. Start a fresh, unprepared
+   book in the installed app. Lock the screen after the first sentence. Listen beyond
+   the configured buffer and through a chapter boundary. Check for new speech requests
+   in the server log while locked. Repeat with another app in front. Repeat all
+   **Lock screen and background** steps here and in an ordinary Safari tab.
+3. *iPhone:* scroll under the chapter heading in portrait and landscape. No words
+   should reappear above the header near the Dynamic Island. Enter and exit fullscreen
+   during playback. The passage and scroll position should stay in place.
+4. *Android:* share an EPUB or .txt file from Files (or a downloads app) to Readhouse. The
    library offers it in **Add a book**; nothing is added until you tap.
-4. *Android:* share a web link to Readhouse. It explains that it can't open web links.
+5. *Android:* share a web link to Readhouse. It explains that it can't open web links.
 
 ## Accessibility
 

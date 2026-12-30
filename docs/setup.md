@@ -10,6 +10,7 @@ Qwen3-TTS. A browser only needs to reach the reader.
 | Connect an existing Qwen service | [Install just the reader](#use-an-existing-speech-service) |
 | Find the installed files | [Locations and overrides](#locations-and-overrides) |
 | Add a cloned voice | [Voice recordings](#voice-recordings) |
+| Create a voice from a description | [Design a voice](#design-a-voice) |
 | Connect another device | [Listen on a phone](#listen-on-a-phone) |
 | Keep the library safe | [Storage and backups](#storage-and-backups) |
 | Update an existing install | [Updates](#updates) |
@@ -25,11 +26,13 @@ Qwen3-TTS. A browser only needs to reach the reader.
   [uv](https://docs.astral.sh/uv/getting-started/installation/) to create the dedicated
   Python 3.12 environment. There is no CPU or Apple Silicon mode in this launcher.
 - **Disk and internet** — setup downloads CUDA libraries, Python packages and two pinned
-  Qwen3-TTS 1.7B model snapshots. Check free space in both the installation and package
-  cache locations. Voice generation uses local weights once setup finishes.
+  Qwen3-TTS 1.7B model snapshots (about 9.1 GB together). The optional VoiceDesign
+  model adds about 4.5 GB. Allow extra room for dependencies and package caches.
+  Voice generation uses local weights once setup finishes.
 - **Optional audio tools** — install [FFmpeg](https://ffmpeg.org/download.html) on the reader
-  machine for AAC compression and KOReader PCM output. Without FFmpeg the web reader keeps
-  WAV audio. The default speech path uses PyTorch attention and reads recordings with
+  machine for AAC compression, continuous Home Screen playback on iPhone and KOReader PCM
+  output. Without FFmpeg the web reader keeps WAV audio. The default speech path uses
+  PyTorch attention and reads recordings with
   SoundFile. It does not require FlashAttention or the SoX command.
 
 Check that the tools are available in your terminal before running the
@@ -83,7 +86,7 @@ command does not install anything, access the network or load models.
 | `qwen/` inside the repository | Launcher, Python service, model revisions and tests |
 | `$XDG_DATA_HOME/readhouse/qwen3` | Default installation. If `XDG_DATA_HOME` is unset, empty or relative, the base is `$HOME/.local/share`. |
 | `.venv/` inside the installation | Isolated Python runtime and dependencies |
-| `models/` inside the installation | Downloaded CustomVoice and Base weights |
+| `models/` inside the installation | CustomVoice, Base and optional VoiceDesign weights |
 | `models/trained/<name>/` inside the installation | A local single-speaker Qwen3-TTS checkpoint for each trained narrator |
 | `voices/` inside the installation | Your recordings and transcripts |
 | `data/` inside the repository by default | Reader database, cached audio, and signing key if a passcode is enabled |
@@ -113,6 +116,49 @@ If port 8890 is occupied, use `QWEN_PORT=8891 ./start.sh`. The launcher sets
 When running the services separately, use matching ports. For example, launch Qwen with
 `QWEN_PORT=8891 mise run qwen` and set `QWEN_URL=http://127.0.0.1:8891` in `.env`.
 Restart the reader after editing its configuration.
+
+## How the model is chosen
+
+**Settings → Voice** shows the active model directly below the selected voice.
+
+| Voice picker group | Model | What changes when you switch voices |
+| --- | --- | --- |
+| Built-in voices | CustomVoice | The built-in speaker and any reading directions |
+| Cloned voices | Base | The recording and transcript, including voices made with VoiceDesign |
+| Trained voices | The named checkpoint | The model weights and speaker |
+
+Adding more recording pairs lets you keep many narrators on one Base model. Each
+trained checkpoint takes additional GPU memory. Previously prepared audiobooks
+keep the voice chosen when they were made. Start a new playback session to hear a
+changed voice in an unprepared book.
+
+## Design a voice
+
+[Qwen’s Voice Design then Clone workflow](https://github.com/QwenLM/Qwen3-TTS#voice-design-then-clone)
+starts with a description. Save one take as a reference so the same voice can narrate
+new passages. Generating a fresh design for every paragraph can change the speaker.
+
+1. Finish `mise run setup-qwen`. Run `mise run setup-voice-design` once to download
+   the pinned 1.7B VoiceDesign weights (about 4.5 GB). This step is optional for readers
+   who already have a recording.
+2. Stop `./start.sh` with **Ctrl+C** to free GPU memory. From the repository run
+   `mise run voice-design`. Open [the local GUI](http://127.0.0.1:8000) on the
+   same computer. It runs separately from Readhouse and only listens on loopback.
+3. Enter a complete sentence or two under **Text**. For example, “The lighthouse stood
+   at the end of a narrow path. By the time we reached it, the whole sky had turned to gold.”
+4. Set **Language** and write a separate **Voice Design Instruction**. Try “A warm,
+   low English voice, unhurried and gently curious. Tell a story to one listener with
+   natural changes in pitch and clear, soft consonants.”
+5. Select **Generate**. Listen for complete words, clean pauses and consistent delivery.
+   Download a clean take from **Output Audio**. Save it as `River.wav` beside `River.txt`
+   in the **Voices** folder from `mise run qwen-paths`. The text file contains only
+   the words you hear. Use a different name for each narrator.
+6. Stop the demo with **Ctrl+C**, restart `./start.sh` and choose **Settings → Qwen3-TTS
+   → Refresh voices**. Pick **Cloned voices → River** and **Hear this voice**. Save
+   it after listening to the preview. Readhouse uses Base for the book, so the demo
+   can stay closed.
+
+See [Voice recordings](#voice-recordings) for naming, audio length and transcript limits.
 
 ## Trained voices
 
@@ -234,6 +280,23 @@ Open the HTTPS URL it prints on your phone. For offline listening, save a chapte
 **Contents** while connected, then try playing it in airplane mode. Use **Add to Home
 Screen** to install the web app.
 
+### Background listening on iPhone
+
+Install FFmpeg on the computer running the reader and restart Readhouse. Open
+the installed app, start **Play** and wait for speech before switching apps or
+locking the screen. Keep the server awake and the phone connected.
+
+For an online Home Screen session with native [HTTP Live Streaming](https://developer.apple.com/streaming/)
+support, the phone requests one continuous stream. Its media requests let the server
+generate more speech across chapter boundaries while page scripts are suspended.
+The highlight catches up when you reopen the reader. The stream uses the usual
+audio cache. It does not save a second audiobook on disk.
+
+Safari tabs, offline chapters and devices without the required streaming support
+play individual passages. If the installed app reports that continuous audio is
+unavailable, check `ffmpeg -version` in the reader's environment and try Safari
+while troubleshooting. See the [device checklist](device-checklist.md#installed-app).
+
 ### Trusted local network
 
 For access on a trusted LAN, set `HOST=0.0.0.0` in `.env` and restart the reader.
@@ -260,8 +323,9 @@ To back up the library, stop the reader and copy the entire `DATA_DIR`, includin
 `readhouse.db`, `audio/` and `secret.key` if present. Back up `.env` and voice
 recording pairs separately and keep all copies private. To restore, stop the services,
 restore those files to their configured locations and restart both services. The
-installation’s Python environment and model downloads can be recreated with
-`mise run setup-qwen`.
+installation’s Python environment and standard model downloads can be recreated
+with `mise run setup-qwen`. Run `mise run setup-voice-design` again if you use the
+design demo. Back up any custom trained checkpoints separately.
 
 ## Updates
 

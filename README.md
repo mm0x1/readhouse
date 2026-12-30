@@ -5,7 +5,7 @@ Readhouse is a self-hosted ebook reader that reads aloud with
 pasted chapter. Press **Play** to start listening while Readhouse prepares the next few
 passages. Pick up where you left off on another device.
 
-[Install and run](#install-and-run) · [Add a voice](#use-your-own-voice) ·
+[Install and run](#install-and-run) · [Add a voice](#use-your-own-voice) · [Design a voice](#design-a-voice) ·
 [Listen on a phone](docs/setup.md#listen-on-a-phone) · [Troubleshooting](docs/setup.md#troubleshooting)
 
 <p>
@@ -18,8 +18,8 @@ passages. Pick up where you left off on another device.
 
 - Read DRM-free EPUBs, text files and Archive of Our Own (AO3) downloads. Search the book
   from **Contents** or tap a paragraph to listen from there.
-- Preview nine built-in voices, give the narrator reading directions, or clone a voice
-  from a recording and transcript. Qwen3-TTS is the only speech backend.
+- Preview nine built-in voices, clone a voice from a recording and transcript, or
+  [design a narrator from a description](#design-a-voice). All use Qwen3-TTS.
 - Adjust playback speed, set a sleep timer and follow the highlighted passage. Reading
   preferences stay on each device. Books, progress and voice settings are shared.
 - Prepare an entire audiobook on the server or save individual chapters to a phone for
@@ -33,11 +33,17 @@ you have saved the chapter for offline listening.
 
 ## Install and run
 
+**Model weights are downloaded during setup.** A regular Git clone contains the reader,
+the speech service and their setup scripts. You can start with the built-in voices
+without supplying a recording or training a model.
+
 The bundled speech service targets **Linux with a CUDA-capable NVIDIA GPU**, BF16 support
 and a driver compatible with [PyTorch’s CUDA 12.8 build](https://pytorch.org/get-started/previous-versions/).
 Install Git, Bash, [mise](https://mise.jdx.dev/getting-started.html) and
-[uv](https://docs.astral.sh/uv/getting-started/installation/). [FFmpeg](https://ffmpeg.org/download.html)
-is optional for smaller AAC files and required for KOReader PCM output.
+[uv](https://docs.astral.sh/uv/getting-started/installation/). Check that
+`nvidia-smi` can see your GPU. Install [FFmpeg](https://ffmpeg.org/download.html)
+on the reader computer for smaller AAC files, continuous streaming in the iPhone
+Home Screen app and KOReader PCM output. Without FFmpeg the reader plays WAV files.
 
 If you already have a compatible speech service, follow the
 [reader-only instructions](docs/setup.md#use-an-existing-speech-service).
@@ -45,8 +51,7 @@ If you already have a compatible speech service, follow the
 ### First install
 
 Run these commands in a terminal. Review [mise.toml](mise.toml) before trusting it.
-The first setup downloads Python packages and both 1.7B models. Allow time and disk space
-for several gigabytes of downloads.
+If you already cloned Readhouse, start at `mise trust` inside the repository.
 
 ```bash
 git clone https://github.com/mm0x1/readhouse.git
@@ -56,7 +61,18 @@ mise install
 mise x -- pnpm install --frozen-lockfile
 test -f .env || cp .env.example .env
 mise run setup-qwen
+mise run qwen-paths
 ```
+
+`mise install` supplies Node.js and pnpm. `setup-qwen` uses uv to create a Python
+3.12 environment, installs the CUDA build of PyTorch and downloads **CustomVoice**
+and **Base** from Hugging Face. Allow about **9.1 GB for those weights** plus space
+for dependencies and caches. The last command prints the local installation, model
+and voice directories. The [location guide](docs/setup.md#locations-and-overrides)
+explains how to choose a different drive before setup.
+
+Only [designing a voice from text](#design-a-voice) needs the separate **VoiceDesign**
+download (about 4.5 GB). For an existing installation, see [Updates](docs/setup.md#updates).
 
 ### Start or restart
 
@@ -66,6 +82,10 @@ launch builds the reader. Leave this terminal running.
 ```bash
 ./start.sh
 ```
+
+Qwen may print `SoX could not be found` or `flash-attn is not installed` during
+startup. Both are optional for Readhouse. Wait for `Application startup complete`,
+then check the connection and play a sample.
 
 1. Open [Settings](http://127.0.0.1:3000/settings). Check **Qwen3-TTS → Connected**.
    If the models are still loading, choose **Retry connection** once startup finishes.
@@ -77,6 +97,10 @@ launch builds the reader. Leave this terminal running.
 Press **Ctrl+C** in the terminal to stop both services. Run `./start.sh` again to restart.
 The production reader defaults to this computer only. See the
 [network guide](docs/setup.md#listen-on-a-phone) to use another device.
+
+In a book, choose **Enter fullscreen** or press **F** to hide navigation. Use the
+exit icon, **F** or **Esc** to return. Browsers that restrict fullscreen keep their
+own controls. The reading position and audio stay in place.
 
 ## Use your own voice
 
@@ -97,12 +121,30 @@ mise run qwen-paths
 For a fine-tuned checkpoint, see [Trained voices](docs/setup.md#trained-voices).
 Choose it under **Trained voices** in the same voice picker.
 
-Built-in voices use **CustomVoice** and accept optional reading directions. **Base** uses
-the delivery in the reference recording without a training step. See
+Readhouse shows the model below **Voice** and selects it automatically. Built-in
+voices use **CustomVoice** and accept optional reading directions. Cloned voices
+share **Base**, each with its own recording and transcript. See
 [voice requirements and examples](docs/setup.md#voice-recordings) for accepted formats,
 names and troubleshooting.
 
 ![Voice settings with the Ryan preset and a sample reading direction](docs/screenshots/desktop-voice.png)
+
+### Design a voice
+
+You can make a new narrator without a recording. After `mise run setup-qwen`,
+stop Readhouse with **Ctrl+C** to free GPU memory. Run these commands from the
+repository on the speech computer. The first downloads the optional model once.
+
+```bash
+mise run setup-voice-design
+mise run voice-design
+```
+
+Open [Qwen’s local demo](http://127.0.0.1:8000). Enter the words to speak under
+**Text** and describe the voice under **Voice Design Instruction**. Choose **Generate**
+and download a take you like. Save it with its transcript as a [cloned voice](#use-your-own-voice).
+Stop the demo with **Ctrl+C** and run `./start.sh` again. See the
+[step-by-step guide](docs/setup.md#design-a-voice) for a sample prompt.
 
 ## Guides
 
@@ -137,7 +179,8 @@ before refreshing baselines with `mise run visual:update`. CI runs the functiona
 
 Readhouse is [MIT licensed](LICENSE). The separately downloaded
 [Qwen3-TTS package](https://github.com/QwenLM/Qwen3-TTS),
-[CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) and
-[Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) have their own licenses.
+[CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice),
+[Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) and
+[VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) have their own licenses.
 
 A Motherhouse app.
