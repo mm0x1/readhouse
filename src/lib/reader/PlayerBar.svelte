@@ -199,10 +199,7 @@
 
 <style>
 	.bar {
-		position: fixed;
-		/* Beside the reader's desktop sidebar, if there is one. */
-		inset: auto 0 0 var(--reader-side, 0);
-		z-index: var(--layer-player);
+		/* A separate row keeps the last visible line above the playback controls. */
 		display: grid;
 		/* Never wider than the screen, whatever the text size (Extra large on a phone). */
 		grid-template-columns: minmax(0, 1fr);

@@ -5,7 +5,10 @@
 <span class={['album', active && 'playing']} aria-hidden="true">
 	<span class="disc"><span class="label"></span></span>
 	{#if cover}
-		<img class="cover" src={cover} alt="" decoding="async" />
+		<span class="artwork">
+			<img class="backdrop" src={cover} alt="" decoding="async" />
+			<img class="cover" src={cover} alt="" decoding="async" />
+		</span>
 	{:else}
 		<span class="sleeve">
 			<img src="/frontispiece.png" alt="" />
@@ -24,7 +27,7 @@
 	}
 
 	.sleeve,
-	.cover {
+	.artwork {
 		position: absolute;
 		inset: 0 auto 0 0;
 		height: 100%;
@@ -34,8 +37,22 @@
 		background: var(--color-paper);
 	}
 
-	.cover {
+	.artwork {
+		overflow: hidden;
+	}
+
+	.artwork img {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
 		object-fit: contain;
+	}
+
+	.artwork .backdrop {
+		object-fit: cover;
+		filter: blur(var(--space-3));
+		transform: scale(1.35);
 	}
 
 	.sleeve {

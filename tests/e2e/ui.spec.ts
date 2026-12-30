@@ -455,6 +455,60 @@ test('following the voice scrolls without gliding when motion is reduced', async
 	if (await pause.isVisible()) await pause.click();
 });
 
+test('chapter text stays below the safe area and fullscreen keeps the reading place', async ({
+	page
+}, testInfo) => {
+	const narrow = testInfo.project.name !== 'desktop';
+	if (narrow) {
+		// Exercise an installed phone without the element Fullscreen API.
+		await page.addInitScript(() =>
+			Object.defineProperty(document, 'fullscreenEnabled', { value: false })
+		);
+	}
+	const response = await page.request.post('/api/books/paste', {
+		data: {
+			title: 'A very long walk',
+			text:
+				'Chapter 1\n\n' +
+				'The hills stood out sharply against the morning sky.\n\n'.repeat(100) +
+				'Chapter 2\n\nWe walked to the sea.'
+		}
+	});
+	const { id } = (await response.json()) as { id: string };
+	await page.goto(`/book/${id}`);
+	const main = page.getByRole('main');
+	const enter = page.getByRole('button', { name: 'Enter fullscreen' });
+	await expect(enter).toBeVisible();
+	if (narrow)
+		await page.evaluate(() => document.documentElement.style.setProperty('--safe-top', '48px'));
+	await page.evaluate(() => document.fonts.ready);
+	await main.evaluate((el) => el.scrollTo(0, 900));
+	if (narrow) {
+		const header = page.locator('header.top');
+		await expect(header).toContainText('Chapter 1');
+		const bottom = await header.evaluate((el) => el.getBoundingClientRect().bottom);
+		expect(bottom).toBeGreaterThanOrEqual(48 + 44);
+		expect(await main.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+			bottom
+		);
+		expect(
+			await page.evaluate(() => document.elementFromPoint(innerWidth / 2, 12)?.closest('main'))
+		).toBeNull();
+	}
+	const place = await main.evaluate((el) => el.scrollTop);
+	await enter.click();
+	const exit = page.getByRole('button', { name: 'Exit fullscreen' });
+	await expect(exit).toBeFocused();
+	await expect(libraryLink(page)).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	expect(Math.abs((await main.evaluate((el) => el.scrollTop)) - place)).toBeLessThan(35);
+	if (narrow) await page.keyboard.press('Escape');
+	else await exit.click();
+	await expect(enter).toBeFocused();
+	await expect(libraryLink(page)).toBeVisible();
+	expect(Math.abs((await main.evaluate((el) => el.scrollTop)) - place)).toBeLessThan(35);
+});
+
 test('Contents centres the current chapter and keeps Find visible', async ({ page }, testInfo) => {
 	const chapters = Array.from(
 		{ length: 40 },

@@ -53,15 +53,45 @@
 	const openingBlock = $derived(dropCapBlock(chapter.blocks));
 	let contentsOpen = $state(false);
 	let pastTitle = $state(false);
-	let topBar: HTMLElement;
+	let scroller: HTMLElement;
+	let titles: HTMLElement;
+	let fullscreen = $state(false);
+	let reader: HTMLElement;
+
+	// Keep the same scrolling element and audio session when the browser changes size.
+	// iPhones without element fullscreen can still hide the reader's own navigation.
+	function showFullscreen(value: boolean) {
+		fullscreen = value;
+		void tick().then(() => {
+			const buttons = reader?.querySelectorAll<HTMLElement>('.fullscreen-toggle');
+			Array.from(buttons ?? [])
+				.find((b) => b.getClientRects().length)
+				?.focus({ preventScroll: true });
+		});
+	}
+
+	function toggleFullscreen() {
+		if (fullscreen) {
+			if (document.fullscreenElement) void document.exitFullscreen();
+			else showFullscreen(false);
+			return;
+		}
+		showFullscreen(true);
+		if (document.fullscreenEnabled) {
+			void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
+				// The in-app view is already available if the browser denies fullscreen.
+			});
+		}
+	}
 
 	/** Keep the chapter in view once the opening has moved behind the phone's header. */
 	function watchTitle(node: HTMLElement) {
 		const observer = new IntersectionObserver(
 			([entry]) => {
-				pastTitle = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+				pastTitle =
+					!entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0);
 			},
-			{ rootMargin: `-${topBar.offsetHeight}px 0px 0px` }
+			{ root: node.parentElement }
 		);
 		observer.observe(node);
 		return () => observer.disconnect();
@@ -79,7 +109,15 @@
 	onMount(() => {
 		canSave = offlineAvailable();
 		void savedChapters(book.id, chapter.passageChars).then((set) => (saved = set));
-		return () => saveController?.abort();
+		const changed = () => {
+			if (fullscreen && !document.fullscreenElement) showFullscreen(false);
+		};
+		document.addEventListener('fullscreenchange', changed);
+		return () => {
+			saveController?.abort();
+			document.removeEventListener('fullscreenchange', changed);
+			if (fullscreen && document.fullscreenElement) void document.exitFullscreen();
+		};
 	});
 
 	async function saveChapter(index: number) {
@@ -135,8 +173,23 @@
 	$effect(() => {
 		void reading;
 		if (!follow || !player?.active || !showingCurrent) return;
-		const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-		speaking()?.scrollIntoView({ block: 'center', behavior: still ? 'instant' : 'smooth' });
+		const passage = speaking();
+		if (!passage) return;
+		const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+		// Leave the opening intact when centring would cut the title in half and the
+		// whole passage still fits below it. Further down, follow the voice as usual.
+		const line = passage.getBoundingClientRect();
+		const start = scroller.getBoundingClientRect().top - scroller.scrollTop;
+		const centred = line.top + (line.height - scroller.clientHeight) / 2;
+		if (
+			centred > start &&
+			centred < titles.getBoundingClientRect().bottom &&
+			line.bottom <= start + scroller.clientHeight
+		) {
+			scroller.scrollTo({ top: 0, behavior });
+		} else {
+			passage.scrollIntoView({ block: 'center', behavior });
+		}
 	});
 
 	const currentChapter = $derived(position.chapter);
@@ -193,7 +246,10 @@
 			return;
 		}
 		if (event.shiftKey) return;
-		if (event.key === ' ') {
+		if (event.key === 'f' || (fullscreen && event.key === 'Escape')) {
+			event.preventDefault();
+			if (!event.repeat) toggleFullscreen();
+		} else if (event.key === ' ') {
 			const control = target.closest<HTMLElement>('button, a, summary');
 			if (control && control !== clicked) return;
 			event.preventDefault();
@@ -278,7 +334,7 @@
 	function openChapter(index: number) {
 		contentsOpen = false;
 		follow = true;
-		window.scrollTo({ top: 0 });
+		scroller.scrollTo({ top: 0 });
 		void player?.openChapter(index);
 	}
 </script>
@@ -298,11 +354,24 @@
 	}}
 />
 
-<div class="reader">
+{#snippet screenButton()}
+	{@const label = fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+	<Button
+		class="fullscreen-toggle"
+		icon={fullscreen ? 'collapse' : 'expand'}
+		title={label}
+		aria-label={label}
+		aria-keyshortcuts="f"
+		onclick={toggleFullscreen}
+	/>
+{/snippet}
+
+<div class="reader" class:fullscreen bind:this={reader}>
 	<aside class="side" aria-label="Book">
 		<p class="wordmark">
 			<img class="cardinal" src="/frontispiece.png" alt="" />
 			Readhouse
+			{@render screenButton()}
 		</p>
 		<div class="now">
 			<span class="side-title" title={book.title}>{book.title}</span>
@@ -312,17 +381,22 @@
 		<Button href={resolve('/')} icon="back">Library</Button>
 	</aside>
 
-	<main class="main">
-		<header class="top" bind:this={topBar}>
-			<Button href={resolve('/')} icon="back">Library</Button>
-			{#if pastTitle}
-				<span class="running-title" aria-hidden="true">{chapter.title}</span>
-			{:else}
-				<img class="cardinal" src="/frontispiece.png" alt="" />
-			{/if}
-			<Button icon="contents" onclick={() => (contentsOpen = true)}>Contents</Button>
-		</header>
-		<div class="titles" {@attach watchTitle}>
+	<header class="top">
+		<Button href={resolve('/')} icon="back">Library</Button>
+		{#if pastTitle}
+			<span class="running-title" aria-hidden="true">{chapter.title}</span>
+		{:else}
+			<img class="cardinal" src="/frontispiece.png" alt="" />
+		{/if}
+		<div class="tools">
+			<Button icon="contents" aria-label="Contents" onclick={() => (contentsOpen = true)}>
+				<span>Contents</span>
+			</Button>
+			{@render screenButton()}
+		</div>
+	</header>
+	<main class="main" bind:this={scroller}>
+		<div class="titles" bind:this={titles} {@attach watchTitle}>
 			{#if book.title !== chapter.title}
 				<p class="book-title" title={book.title}>{book.title}</p>
 			{/if}
@@ -380,7 +454,17 @@
 		</div>
 	{/if}
 
-	{#if player}
+	{#if fullscreen && player}
+		<div class="folio" role="region" aria-label="Playback">
+			<Button
+				icon={player.active ? 'pause' : 'play'}
+				aria-label={player.active ? 'Pause' : 'Play'}
+				onclick={() => player?.toggle()}
+			/>
+			<span class="running-title" role="status">{player.message ?? chapter.title}</span>
+			{@render screenButton()}
+		</div>
+	{:else if player}
 		<PlayerBar {player} />
 	{/if}
 
@@ -466,20 +550,38 @@
 {/snippet}
 
 <style>
+	/* Only the chapter scrolls. Nothing can paint behind the phone's status or address bar. */
+	.reader {
+		display: grid;
+		height: 100dvh;
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr) auto;
+		background: var(--color-paper);
+		padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+	}
+
 	.main {
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior-y: contain;
+		background: var(--color-paper);
 		width: 100%;
 		max-width: calc(var(--measure) + var(--reader-inset) * 2);
 		margin: 0 auto;
 		padding-inline: var(--reader-inset);
 	}
 
-	.top {
-		position: sticky;
-		top: 0;
-		z-index: var(--layer-player);
+	.top,
+	.folio {
+		width: calc(100% - 2 * var(--reader-inset));
+		max-width: var(--measure);
+		margin-inline: auto;
 		display: grid;
 		grid-template-columns: 1fr minmax(0, 1fr) 1fr;
 		align-items: center;
+	}
+
+	.top {
 		padding: calc(var(--space-2) + var(--safe-top)) 0 var(--space-2);
 		border-bottom: var(--border-double) double var(--color-rule);
 		background: var(--color-paper);
@@ -492,8 +594,41 @@
 		font-size: var(--text-control-small);
 	}
 
-	.top :global(.button:last-child) {
+	.tools {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
 		justify-self: end;
+	}
+
+	@media (max-width: 23rem) {
+		.tools span {
+			display: none;
+		}
+
+		.tools :global(.button) {
+			min-width: var(--tap-min);
+		}
+	}
+
+	.fullscreen {
+		--player-height: var(--tap-min);
+		grid-template-rows: minmax(0, 1fr) auto;
+		padding-block: var(--safe-top) var(--safe-bottom);
+	}
+
+	.fullscreen .top,
+	.fullscreen .side {
+		display: none;
+	}
+
+	.fullscreen .page {
+		padding-bottom: var(--space-4);
+	}
+
+	.folio {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		border-top: var(--border-thin) solid var(--color-rule-soft);
 	}
 
 	.cardinal {
@@ -571,9 +706,9 @@
 	}
 
 	@media (min-width: 64rem) {
-		.reader {
+		.reader:not(.fullscreen) {
 			--reader-side: var(--sidebar-width);
-			display: grid;
+			grid-template-rows: minmax(0, 1fr) auto;
 			grid-template-columns: var(--reader-side) minmax(0, 1fr);
 		}
 
@@ -581,7 +716,7 @@
 			display: none;
 		}
 
-		.titles {
+		.reader:not(.fullscreen) .titles {
 			margin-top: calc(var(--space-5) + var(--safe-top));
 			padding-block: var(--space-4);
 			border-top: var(--border-double) double var(--color-rule);
@@ -592,8 +727,7 @@
 		}
 
 		.side {
-			position: sticky;
-			top: 0;
+			grid-row: 1 / -1;
 			display: grid;
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto auto minmax(0, 1fr) auto;
@@ -602,7 +736,7 @@
 			padding: calc(var(--space-5) + var(--safe-top)) var(--space-5)
 				calc(var(--space-4) + var(--safe-bottom));
 			border-right: var(--border-thin) solid var(--color-rule-soft);
-			/* The engraving blends with the paper inside the sticky sidebar. */
+			/* The engraving blends with the paper inside the sidebar. */
 			background: var(--color-paper);
 		}
 
@@ -619,6 +753,10 @@
 		font-size: var(--text-2xl);
 		padding-bottom: var(--space-4);
 		border-bottom: var(--border-double) double var(--color-rule);
+	}
+
+	.wordmark :global(.fullscreen-toggle) {
+		margin-left: auto;
 	}
 
 	.now {
@@ -646,7 +784,7 @@
 	}
 
 	.page {
-		padding-bottom: calc(var(--player-height) + var(--space-8) + var(--safe-bottom));
+		padding-bottom: var(--space-8);
 		font-family: var(--font-reading);
 		font-size: var(--text-reading);
 		line-height: var(--leading-reading);

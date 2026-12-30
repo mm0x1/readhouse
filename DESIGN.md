@@ -42,7 +42,8 @@ theme’s danger colour and explicit language for destructive actions and errors
 - Use the supplied [cardinal engraving](static/frontispiece.png) intact. Multiply it into the
   paper, or reverse it in ivory on dark paper. Keep the silhouette and the white cuts visible.
   The empty Library uses the bird alone.
-- The featured book has a square sleeve. Fit a supplied cover inside it without cropping. For
+- The featured book has a square sleeve. Keep the complete cover in focus and fill the
+  exposed sides with a blurred copy of the same artwork. For
   books without artwork, centre the cardinal inside a double rule with an italic red R at the
   upper left. The disc is one sleeve tall and 59% exposed at rest.
 - Use depth only for physical objects and overlays. The grooves, reflected light and round
@@ -55,6 +56,8 @@ theme’s danger colour and explicit language for destructive actions and errors
 - On phones, let the chapter title take the cardinal’s place between Library and Contents
   as the heading scrolls away. On desktop, keep the cardinal and contents in the sidebar.
   Tint the saved passage when paused and reverse the ink while reading aloud.
+- Scroll only the chapter between the header and player. Keep the phone’s safe area
+  clear of text. In fullscreen, keep a quiet footer with playback, title and exit.
 
 ## Motion and interaction
 
