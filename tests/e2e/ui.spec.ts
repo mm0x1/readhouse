@@ -5,7 +5,7 @@
 
 import { gzipSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
-import { lockedURL, settle } from './books.js';
+import { hasFfmpeg, lockedURL, settle } from './books.js';
 
 const TEST_PASSCODE = 'correct horse';
 
@@ -161,6 +161,32 @@ async function capturePlayerAudio(page: Page) {
 		} as unknown as typeof Audio;
 	});
 }
+
+test('Home Screen audio advances without page progress callbacks', async ({ page }, testInfo) => {
+	// Real native HLS support varies by the codecs shipped with the test browser.
+	test.skip(
+		!hasFfmpeg() ||
+			!(await page.evaluate(() => new Audio().canPlayType('application/vnd.apple.mpegurl'))),
+		'Requires native HLS and FFmpeg'
+	);
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'standalone', { value: true });
+		Object.defineProperty(document, 'hidden', { value: true });
+	});
+	await addPastedBook(page, `Continuous ${testInfo.project.name}`);
+	const requests: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().includes('/api/speech')) requests.push(new URL(request.url()).pathname);
+	});
+	await page.getByRole('button', { name: 'Play' }).click();
+	await expect(page.getByText('The end.', { exact: true })).toBeVisible({ timeout: 20_000 });
+	await expect(page.getByRole('heading', { name: 'Chapter 3', level: 1 })).toBeVisible();
+	expect(requests.filter((path) => path === '/api/speech/stream')).toHaveLength(1);
+	expect(requests).not.toContain('/api/speech');
+	expect(requests.filter((path) => path.endsWith('/index.m3u8')).length).toBeGreaterThan(1);
+	for (let i = 0; i < 4; i++)
+		expect(requests.some((path) => path.endsWith(`/${i}.aac`))).toBe(true);
+});
 
 test('a pause right as a passage ends stays paused', async ({ page }, testInfo) => {
 	await capturePlayerAudio(page);

@@ -8,6 +8,8 @@
  * - The next few passages are requested ahead ("soon") and their audio warmed into the HTTP
  *   cache, so playback continues without gaps; prefetches are aborted on every jump. How many,
  *   and how many must be ready before a passage starts, is a per-device setting (buffer.ts).
+ * - On a Home Screen iPhone a native HLS playlist takes over buffering and advancement.
+ *   JavaScript follows the playback clock and can be suspended without interrupting speech.
  */
 
 import { api, ApiError } from '#lib/client/api.js';
@@ -19,7 +21,9 @@ import {
 	saveAudio
 } from '#lib/client/offline.js';
 import type { BookDetail, ChapterContent } from '#lib/library.js';
+import type { StreamState } from '#lib/speech.js';
 import { readBuffer } from './buffer.js';
+import { NativeStream, requestPlayback, useNativeStream } from './stream.js';
 import { firstBlock, passageForBlock } from '#lib/text/passages.js';
 import { chapterPositions, nextInChapter, previousInChapter, type Position } from './position.js';
 
@@ -74,6 +78,8 @@ export class Player {
 	/** The passage length for this session; every chapter and request uses it. */
 	readonly passageChars: number;
 	#audio: HTMLAudioElement | null = null;
+	#stream: NativeStream | null = null;
+	#streamUnavailable = false;
 	#switching = false;
 	/** Position whose audio is loaded in the element, if any. */
 	#loaded: string | null = null;
@@ -104,6 +110,7 @@ export class Player {
 
 	/** Start the audio element during the tap, even if the library still needs to load the book. */
 	static primeAudio(): HTMLAudioElement {
+		requestPlayback();
 		const audio = new Audio();
 		audio.src = SILENCE;
 		audio.play().catch(() => undefined);
@@ -113,6 +120,10 @@ export class Player {
 	/** Starts or resumes from a gesture, or with the element primed by that gesture. */
 	play(primed?: HTMLAudioElement): void {
 		const audio = this.#ensureAudio(primed);
+		if (this.status === 'paused' && this.#stream) {
+			void this.#resumeStream(this.#stream);
+			return;
+		}
 		if (this.status === 'paused' && this.#loaded === key(this.position) && !audio.ended) {
 			this.status = 'playing';
 			audio.play().catch((error) => this.#fail(error));
@@ -124,8 +135,10 @@ export class Player {
 	pause(): void {
 		this.#generation++;
 		this.#abort();
+		if (this.status === 'loading') this.#closeStream();
 		this.#audio?.pause();
 		if (this.status !== 'idle') this.status = 'paused';
+		this.#followStream();
 		this.#save(true);
 	}
 
@@ -144,6 +157,7 @@ export class Player {
 			return;
 		}
 		this.#audio?.pause();
+		this.#closeStream();
 		this.#loaded = null;
 		this.position = position;
 		if (this.status !== 'idle') this.status = 'paused';
@@ -163,14 +177,27 @@ export class Player {
 		);
 	}
 
-	async next(): Promise<void> {
-		const target = await this.#after(this.position);
-		if (target) await this.seek(target);
+	next(): Promise<void> {
+		return this.#skip(1);
 	}
 
-	async previous(): Promise<void> {
-		const target = await this.#before(this.position);
-		if (target) await this.seek(target);
+	previous(): Promise<void> {
+		return this.#skip(-1);
+	}
+
+	/** Headset controls can arrive before the UI has caught up after a suspension. */
+	async #skip(direction: 1 | -1): Promise<void> {
+		const generation = this.#generation;
+		try {
+			const from =
+				this.#stream && this.#audio
+					? await this.#stream.locate(this.#audio.currentTime)
+					: this.position;
+			const target = await (direction > 0 ? this.#after(from) : this.#before(from));
+			if (target && generation === this.#generation) await this.seek(target);
+		} catch (error) {
+			if (generation === this.#generation) this.#fail(error);
+		}
 	}
 
 	async openChapter(index: number, autoplay = this.active): Promise<void> {
@@ -181,6 +208,8 @@ export class Player {
 	setRate(rate: number): void {
 		this.rate = rate;
 		if (this.#audio) this.#audio.playbackRate = rate;
+		if (this.sleep?.kind === 'minutes' && this.#stream && this.active)
+			void this.#resumeStream(this.#stream);
 		try {
 			localStorage.setItem(RATE_KEY, String(rate));
 		} catch {
@@ -203,6 +232,8 @@ export class Player {
 				Math.max(0, endsAt - Date.now() - SLEEP_FADE_MS)
 			);
 		}
+		// The native playlist itself must stop at the boundary, even with JS suspended.
+		if (this.#stream && this.active) void this.#resumeStream(this.#stream);
 	}
 
 	/**
@@ -247,13 +278,18 @@ export class Player {
 		this.#clearSleep();
 		this.#generation++;
 		this.#abort();
+		this.#closeStream();
+		document.removeEventListener('visibilitychange', this.#followStream);
 		if (this.#audio) {
 			this.#audio.pause();
 			this.#audio.removeAttribute('src');
 			this.#audio.load();
 			this.#audio = null;
 		}
-		if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+		if ('mediaSession' in navigator) {
+			navigator.mediaSession.metadata = null;
+			navigator.mediaSession.playbackState = 'none';
+		}
 	}
 
 	// --- internals --------------------------------------------------------------------------
@@ -266,15 +302,26 @@ export class Player {
 		// Only while playing: a pause tapped just as a passage ends must not be undone by the
 		// `ended` event that was already on its way.
 		audio.addEventListener('ended', () => {
-			if (this.status === 'playing' && !audio.src.endsWith(SILENCE)) void this.#advance();
+			if (this.status === 'playing' && !audio.src.endsWith(SILENCE) && audio.ended)
+				void this.#advance(audio.currentTime);
 		});
 		audio.addEventListener('error', () => {
-			if (audio.src && !audio.src.endsWith(SILENCE) && !this.#switching) {
-				this.#fail(new Error('audio'));
+			if (audio.error && audio.src && !audio.src.endsWith(SILENCE) && !this.#switching) {
+				if (this.#stream && this.active) this.#useClips();
+				else this.#fail(new Error('audio'));
 			}
+		});
+		audio.addEventListener('timeupdate', this.#followStream);
+		document.addEventListener('visibilitychange', this.#followStream);
+		audio.addEventListener('playing', () => {
+			if (audio.src.endsWith(SILENCE)) return;
+			if (this.status === 'paused' && this.#loaded) this.status = 'playing';
+			if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
 		});
 		// Pauses and plays from outside (headphones unplugged, lock screen, other apps).
 		audio.addEventListener('pause', () => {
+			if (!audio.paused) return;
+			if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
 			if (!this.#switching && !audio.ended && this.status === 'playing') this.pause();
 		});
 		this.#audio = audio;
@@ -288,9 +335,114 @@ export class Player {
 		this.#current = this.#prefetch = null;
 	}
 
-	async #start(position: Position): Promise<void> {
+	#closeStream(): void {
+		if (!this.#stream) return;
+		this.#stream.close();
+		this.#stream = null;
+		this.#loaded = null;
+		this.#audio?.removeAttribute('src');
+		this.#audio?.load();
+	}
+
+	/** A paused live playlist may jump to its newest segment on resume. Reopen at the
+	 * actual frame in the passage, even after the server has retired the idle playlist. */
+	async #resumeStream(stream: NativeStream): Promise<void> {
+		const generation = ++this.#generation;
+		this.status = 'loading';
+		this.#audio?.pause();
+		const time = this.#audio?.currentTime ?? 0;
+		try {
+			const cue = await stream.locate(time);
+			if (generation !== this.#generation) return;
+			void this.#start(
+				{ chapter: cue.chapter, passage: cue.passage },
+				Math.max(0, time - cue.start)
+			);
+		} catch (error) {
+			if (generation === this.#generation) this.#fail(error);
+		}
+	}
+
+	#useClips(): void {
+		this.#streamUnavailable = true;
+		void this.#start(this.position);
+		this.message = 'Continuous audio unavailable. Keep Readhouse open to listen.';
+	}
+
+	#followStream = (): void => {
+		const stream = this.#stream;
+		const audio = this.#audio;
+		if (!stream || !audio || audio.ended || (document.hidden && !audio.paused)) return;
+		void stream.follow(audio.currentTime, (state) => this.#moveStream(stream, state));
+	};
+
+	async #moveStream(stream: NativeStream, { cue }: StreamState): Promise<void> {
+		const chapter = await this.#chapter(cue.chapter);
+		if (stream !== this.#stream || this.#loaded === key(cue)) return;
+		this.chapter = chapter;
+		this.position = { chapter: cue.chapter, passage: cue.passage };
+		this.#loaded = key(cue);
+		this.#updateMediaSession();
+		this.#save(this.status === 'paused');
+	}
+
+	async #source(
+		position: Position,
+		audio: HTMLAudioElement,
+		signal: AbortSignal,
+		offset: number
+	): Promise<string> {
+		const buffer = readBuffer();
+		if (!this.#streamUnavailable && useNativeStream(audio)) {
+			const sleep = this.sleep;
+			const rate = this.rate;
+			const state = await api
+				.openStream(
+					{
+						bookId: this.book.id,
+						...position,
+						chars: this.passageChars,
+						...buffer,
+						offset,
+						seconds:
+							sleep?.kind === 'minutes'
+								? Math.max(0, ((sleep.endsAt - Date.now()) * rate) / 1000)
+								: undefined,
+						chapterOnly: sleep?.kind === 'chapter'
+					},
+					signal
+				)
+				.catch((error: unknown) => this.#offlineAudio(position, error));
+			if (typeof state === 'string') return state;
+			if (state) {
+				const stream = new NativeStream(state);
+				// The timer can be changed while Qwen is preparing the opening passage.
+				if (
+					!signal.aborted &&
+					(sleep !== this.sleep || (sleep?.kind === 'minutes' && rate !== this.rate))
+				) {
+					stream.close();
+					return this.#source(position, audio, signal, offset);
+				}
+				if (signal.aborted) stream.close();
+				else this.#stream = stream;
+				return stream.url;
+			}
+			this.#streamUnavailable = true;
+			this.message = 'Install FFmpeg on the server for background playback.';
+		}
+		const url = await this.#audioFor(position, 'now', signal);
+		signal.throwIfAborted();
+		await this.#readyAhead(position, buffer.before, signal);
+		return url;
+	}
+
+	async #start(position: Position, offset = 0): Promise<void> {
 		const generation = ++this.#generation;
 		this.#abort();
+		this.#closeStream();
+		if (this.#loaded) this.#audio?.pause();
+		this.#loaded = null;
 		this.position = position;
 		this.status = 'loading';
 		this.message = null;
@@ -300,13 +452,12 @@ export class Player {
 			const chapter = await this.#chapter(position.chapter);
 			if (generation !== this.#generation) return;
 			this.chapter = chapter;
-			const url = await this.#audioFor(position, 'now', controller.signal);
-			if (generation !== this.#generation) return;
-			await this.#readyAhead(position, readBuffer().before, controller.signal);
+			const audio = this.#ensureAudio();
+			const url = await this.#source(position, audio, controller.signal, offset);
 			if (generation !== this.#generation) return;
 
-			const audio = this.#ensureAudio();
 			this.#switching = true;
+			audio.defaultPlaybackRate = this.rate;
 			audio.src = url;
 			audio.playbackRate = this.rate;
 			this.#loaded = key(position);
@@ -317,16 +468,40 @@ export class Player {
 			this.status = 'playing';
 			this.#updateMediaSession();
 			this.#save(false);
-			void this.#prefetchAfter(position, generation);
+			if (!this.#stream) void this.#prefetchAfter(position, generation);
 		} catch (error) {
 			this.#switching = false;
 			if (generation !== this.#generation || isAbort(error)) return;
+			if (this.#stream && error instanceof DOMException && error.name === 'NotSupportedError') {
+				this.#useClips();
+				return;
+			}
 			this.#fail(error);
 		}
 	}
 
-	async #advance(): Promise<void> {
+	async #advance(time: number): Promise<void> {
 		const generation = this.#generation;
+		const stream = this.#stream;
+		if (stream) {
+			try {
+				const state = await stream.at(time);
+				await this.#moveStream(stream, state);
+				if (generation !== this.#generation) return;
+				this.#closeStream();
+				if (state.limited) {
+					this.#sleepNow();
+					return;
+				}
+				if (state.failed) {
+					this.#fail(new ApiError('Narration stopped early. Press Play to retry.', 502));
+					return;
+				}
+			} catch (error) {
+				if (generation === this.#generation) this.#fail(error);
+				return;
+			}
+		}
 		const next = await this.#after(this.position).catch(() => null);
 		if (generation !== this.#generation) return;
 		if (!next) {
@@ -346,6 +521,7 @@ export class Player {
 	}
 
 	#fail(error: unknown): void {
+		this.#closeStream();
 		this.status = 'error';
 		this.message = describe(error);
 		this.#audio?.pause();
@@ -403,13 +579,16 @@ export class Player {
 			void rememberSpeech(this.book.id, position, this.passageChars, audio);
 			return audio;
 		} catch (error) {
-			if (isAbort(error)) throw error;
-			const offline =
-				error instanceof TypeError || (error instanceof ApiError && error.status >= 502);
-			const saved = offline ? await recallSpeech(this.book.id, position, this.passageChars) : null;
-			if (saved) return saved;
-			throw error;
+			return this.#offlineAudio(position, error);
 		}
+	}
+
+	async #offlineAudio(position: Position, error: unknown): Promise<string> {
+		if (error instanceof TypeError || (error instanceof ApiError && error.status >= 502)) {
+			const saved = await recallSpeech(this.book.id, position, this.passageChars);
+			if (saved) return saved;
+		}
+		throw error;
 	}
 
 	#request(position: Position, priority: 'now' | 'soon') {

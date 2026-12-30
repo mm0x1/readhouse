@@ -13,7 +13,8 @@ import type {
 	SearchResults
 } from '#lib/library.js';
 import type { VoiceSettings } from '#lib/settings.js';
-import type { SpeechResult } from '#lib/speech.js';
+import type { SpeechResult, StreamState } from '#lib/speech.js';
+import type { BufferSettings } from '#lib/reader/buffer.js';
 import type { ServerStatus } from '#lib/status.js';
 
 export class ApiError extends Error {
@@ -91,6 +92,19 @@ export const api = {
 		send<VoiceSettings>('PUT', '/api/settings/voice', settings),
 	speech: (request: SpeechRequest, signal?: AbortSignal) =>
 		send<SpeechResult>('POST', '/api/speech', request, { signal }),
+	openStream: (
+		request: Omit<SpeechRequest, 'priority'> &
+			BufferSettings & {
+				readonly chapterOnly: boolean;
+				readonly offset: number;
+				readonly seconds?: number;
+			},
+		signal: AbortSignal
+	) => send<StreamState | null>('POST', '/api/speech/stream', request, { signal }),
+	streamAt: (id: string, time: number) =>
+		send<StreamState>('GET', `/api/speech/stream/${id}?time=${time}`),
+	closeStream: (id: string) =>
+		send<void>('DELETE', `/api/speech/stream/${id}`, undefined, { keepalive: true }),
 	stopSpeech: () => send<void>('POST', '/api/speech/stop'),
 	preparation: (id: string) => send<Preparation | null>('GET', `/api/books/${id}/prepare`),
 	prepare: (id: string, action: 'start' | 'continue' | 'stop' | 'forget') =>

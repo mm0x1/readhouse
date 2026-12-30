@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, devices, type PlaywrightTestConfig } from '@playwright/test';
 
+// Let the iPhone project exercise native playlists when WebKitGTK has an HLS demuxer.
+if (process.platform === 'linux') process.env.WEBKIT_GST_ENABLE_HLS_SUPPORT ??= '1';
+
 const shared = {
 	// As `mise run start` does: Readhouse enforces its own limits.
 	BODY_SIZE_LIMIT: 'Infinity',
