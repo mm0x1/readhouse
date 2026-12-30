@@ -97,6 +97,8 @@ export const api = {
 	voice: () => send<VoiceSettings>('GET', '/api/settings/voice'),
 	saveVoice: (settings: VoiceSettings) =>
 		send<VoiceSettings>('PUT', '/api/settings/voice', settings),
+	setFavorite: (voice: VoiceSettings['voice'], favorite: boolean) =>
+		send<readonly string[]>('PUT', '/api/settings/favorite', { voice, favorite }),
 	speech: (request: SpeechRequest, signal?: AbortSignal) =>
 		send<SpeechResult>('POST', '/api/speech', request, { signal }),
 	openStream: (
@@ -120,12 +122,16 @@ export const api = {
 	findCast: (id: string) => send<CastStatus>('POST', `/api/books/${id}/cast`),
 	castVoice: (id: string, character: number, voice: Character['voice']) =>
 		send<void>('PUT', `/api/books/${id}/cast`, { character, voice }),
-	previewVoice: async (settings: VoiceSettings, signal?: AbortSignal): Promise<Blob> => {
+	previewVoice: async (
+		settings: VoiceSettings,
+		signal: AbortSignal,
+		text?: string
+	): Promise<Blob> => {
 		const response = await fetch('/api/qwen/preview', {
 			method: 'POST',
 			signal,
 			headers: JSON_HEADERS,
-			body: JSON.stringify(settings)
+			body: JSON.stringify(text === undefined ? settings : { settings, text })
 		});
 		if (!response.ok) throw await toError(response);
 		return response.blob();

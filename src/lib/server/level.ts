@@ -12,7 +12,7 @@ const PAUSE = 0.01;
 const MAX_GAIN = 6;
 
 /** `wav` is mono 16-bit PCM with a 44-byte header, as qwen.ts has already checked. */
-export function level(wav: Buffer): Buffer {
+export function level<T extends ArrayBufferLike>(wav: Buffer<T>) {
 	let peak = 0;
 	let energy = 0;
 	let windows = 0;

@@ -93,10 +93,18 @@ without it.
 
 ## Reader routes
 
-The reader serves `GET /api/status` with `qwen.voices` and `qwen.error`. The Settings form
-reads and saves `/api/settings/voice`. It submits a complete draft to
-`POST /api/qwen/preview`, which returns an uncached sample. Only the reader contacts the
-service. Book playback and KOReader retain their existing routes and audio URL format.
+The reader serves `GET /api/status` with `qwen.voices`, `qwen.error` and a top-level
+`favorites` array of voice IDs. Send `{"voice":"clone:River","favorite":true}` to
+`PUT /api/settings/favorite` to star an available voice. Send `false` to remove
+the star. Each response contains the updated array. Stars are shared across devices
+and independent of `/api/settings/voice` and the audiobook cache.
+
+`POST /api/qwen/preview` accepts a complete voice settings draft for the default
+sample, or an object with `settings` (the draft) and `text` (1–300 characters after
+trimming) for a comparison. Comparisons use the same volume adjustment as multi-voice
+books. Both return an uncached WAV without saving the draft or the text. Only the
+reader contacts the service. Book playback and KOReader retain their existing routes
+and audio URL format.
 
 ## Checks
 

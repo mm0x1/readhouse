@@ -122,6 +122,10 @@ export const MIGRATIONS: readonly string[] = [
 
 	ALTER TABLE prepared_books ADD COLUMN others TEXT NOT NULL DEFAULT '{}';
 	ALTER TABLE prepared_books ADD COLUMN speakers TEXT;
+	`,
+	// Favorites are library preferences. They never affect a book's audio cache key.
+	`
+	CREATE TABLE favorite_voices (voice TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 	`
 ];
 

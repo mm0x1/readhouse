@@ -66,6 +66,28 @@ test('reports Qwen3-TTS status and voices', async ({ request }) => {
 	);
 });
 
+test('stars are idempotent and custom samples never save a voice', async ({ request }) => {
+	const settings = await (await request.get('/api/settings/voice')).json();
+	const star = (voice: string, favorite: boolean) =>
+		request.put('/api/settings/favorite', { data: { voice, favorite } });
+	const sample = (text: string) => request.post('/api/qwen/preview', { data: { settings, text } });
+	expect((await star('clone:Missing', true)).status()).toBe(422);
+	expect((await star('invalid', true)).status()).toBe(400);
+	expect(await (await star('clone:River', true)).json()).toEqual(['clone:River']);
+	expect(await (await star('clone:River', true)).json()).toEqual(['clone:River']);
+	await star('trained:Cedar', true);
+	await star('clone:River', false);
+	expect((await (await request.get('/api/status')).json()).favorites).toEqual(['trained:Cedar']);
+	expect(await (await star('trained:Cedar', false)).json()).toEqual([]);
+	expect((await sample('   ')).status()).toBe(400);
+	expect((await sample('a'.repeat(301))).status()).toBe(400);
+	const response = await sample('The lamp flickered.');
+	expect(response.status()).toBe(200);
+	expect(response.headers()['cache-control']).toBe('no-store');
+	expect(response.headers()['content-type']).toBe('audio/wav');
+	expect(await (await request.get('/api/settings/voice')).json()).toEqual(settings);
+});
+
 test('sends security headers', async ({ request }) => {
 	const page = await request.get('/');
 	const headers = page.headers();

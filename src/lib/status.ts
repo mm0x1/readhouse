@@ -24,6 +24,7 @@ export const CatalogSchema = v.object({
 export type QwenVoice = v.InferOutput<typeof VoiceSchema>;
 
 export type ServerStatus = {
+	readonly favorites: readonly string[];
 	readonly qwen: {
 		readonly error: string | null;
 		readonly voices: readonly QwenVoice[];

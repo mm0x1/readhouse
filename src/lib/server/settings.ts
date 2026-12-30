@@ -12,6 +12,19 @@ import type { Database } from './db.js';
 export class SettingsStore {
 	constructor(private readonly db: Database) {}
 
+	favorites(): string[] {
+		const rows = this.db.statement('SELECT voice FROM favorite_voices ORDER BY voice').all();
+		return rows.map((row) => String(row.voice));
+	}
+
+	setFavorite(voice: VoiceSettings['voice'], favorite: boolean): string[] {
+		const sql = favorite
+			? 'INSERT INTO favorite_voices (voice) VALUES (?) ON CONFLICT DO NOTHING'
+			: 'DELETE FROM favorite_voices WHERE voice = ?';
+		this.db.statement(sql).run(voice);
+		return this.favorites();
+	}
+
 	/**
 	 * The stored settings, with defaults for anything missing or no longer valid, so an older
 	 * or damaged record never stops playback.
