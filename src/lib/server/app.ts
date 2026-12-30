@@ -15,6 +15,7 @@ import {
 } from '$app/env/private';
 import { Access } from './access.js';
 import { Qwen } from './qwen.js';
+import { Casting } from './cast.js';
 import { Database } from './db.js';
 import { Library } from './library.js';
 import { SettingsStore } from './settings.js';
@@ -38,6 +39,8 @@ export interface Services {
 	streams: Streams;
 	/** Whole books prepared ahead with the settings of that moment. */
 	preparer: Preparer;
+	/** Who speaks in each book, for a full cast. */
+	casting: Casting;
 	access: Access;
 	/** Shared by compression, native streaming and the KOReader plugin. */
 	ffmpeg: Promise<Ffmpeg | null>;
@@ -79,6 +82,7 @@ export function createServices(options: {
 		speech,
 		streams: new Streams(library, speech),
 		preparer: new Preparer(db, library, speech),
+		casting: new Casting(db, library, qwen),
 		access: new Access(options.passcode, dataDir),
 		ffmpeg
 	};
@@ -91,6 +95,7 @@ export function app(): Services {
 		// adapter-node emits this once in-flight requests have finished after SIGTERM or SIGINT:
 		// close the database so its write-ahead log is folded in and nothing is left half done.
 		process.once('sveltekit:shutdown', () => {
+			services?.casting.stop();
 			services?.db.close();
 			services = undefined;
 		});

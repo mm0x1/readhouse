@@ -3,7 +3,8 @@
  * book's paragraphs. Sentences are packed up to `maxChars` characters across paragraphs, so a
  * run of short dialogue lines becomes one request and a wall of text becomes several. A
  * paragraph's end is preferred as a break once a passage is half full; headings, scene breaks
- * and the chapter's end always break.
+ * and the chapter's end always break. When dialogue has its own voice, so does a change of
+ * speaker.
  *
  * Pure and deterministic. The server builds a chapter's passages and sends them with the
  * chapter, so the reader never has to agree with the server's sentence splitting.
@@ -11,6 +12,7 @@
 
 import type { Block } from '#lib/book.js';
 import { collapseWhitespace } from './normalize';
+import { quoteRuns } from './quotes';
 
 /** A stretch of one block's text: offsets into `block.text`, end exclusive. */
 export interface PassagePiece {
@@ -21,7 +23,19 @@ export interface PassagePiece {
 
 export interface Passage {
 	pieces: PassagePiece[];
+	/** Absent for narration; 0 for dialogue by nobody in particular, otherwise a character's id. */
+	speaker?: number;
 }
+
+/**
+ * How a chapter is divided between voices; absent when one voice reads everything. It decides
+ * where passages break, so it goes wherever the passage length goes.
+ */
+export const SPLITS = ['dialogue', 'cast'] as const;
+export type Split = (typeof SPLITS)[number];
+
+/** Who says the quotation that starts here in a block; 0 when it could be anybody. */
+export type SpeakerAt = (block: number, start: number) => number;
 
 export const PASSAGE_MIN_CHARS = 60;
 export const PASSAGE_MAX_CHARS = 1000;
@@ -40,6 +54,7 @@ interface Unit extends PassagePiece {
 	paragraphEnd: boolean;
 	/** A heading stands alone. */
 	alone: boolean;
+	speaker?: number;
 }
 
 const segmenters = new Map<string, Intl.Segmenter>();
@@ -105,28 +120,43 @@ function splitLong(text: string, start: number, end: number, max: number): [numb
 	return packRanges(text, pieces, max);
 }
 
-function units(blocks: readonly Block[], max: number, locale: string): (Unit | 'break')[] {
+function units(
+	blocks: readonly Block[],
+	max: number,
+	locale: string,
+	speakerAt?: SpeakerAt
+): (Unit | 'break')[] {
 	const out: (Unit | 'break')[] = [];
 	blocks.forEach((block, index) => {
 		if (block.type === 'break') {
 			out.push('break');
 			return;
 		}
-		const ranges: [number, number][] = [];
-		for (const { segment, index: at } of sentences(locale).segment(block.text)) {
-			const range = trim(block.text, at, at + segment.length);
-			if (!range) continue;
-			if (spoken(block.text, ...range) <= max) ranges.push(range);
-			else ranges.push(...splitLong(block.text, range[0], range[1], max));
+		const ranges: [number, number, number?][] = [];
+		const runs =
+			speakerAt && block.type === 'text'
+				? quoteRuns(block.text)
+				: [{ start: 0, end: block.text.length, quote: false }];
+		for (const run of runs) {
+			const speaker = run.quote ? speakerAt?.(index, run.start) : undefined;
+			const text = block.text.slice(run.start, run.end);
+			for (const { segment, index: at } of sentences(locale).segment(text)) {
+				const range = trim(block.text, run.start + at, run.start + at + segment.length);
+				if (!range) continue;
+				const fits = spoken(block.text, ...range) <= max;
+				for (const [start, end] of fits ? [range] : splitLong(block.text, ...range, max))
+					ranges.push([start, end, speaker]);
+			}
 		}
-		ranges.forEach(([start, end], i) => {
+		ranges.forEach(([start, end, speaker], i) => {
 			out.push({
 				block: index,
 				start,
 				end,
 				length: spoken(block.text, start, end),
 				paragraphEnd: i === ranges.length - 1,
-				alone: block.type === 'heading'
+				alone: block.type === 'heading',
+				speaker
 			});
 		});
 	});
@@ -136,7 +166,8 @@ function units(blocks: readonly Block[], max: number, locale: string): (Unit | '
 export function buildPassages(
 	blocks: readonly Block[],
 	maxChars: number = DEFAULT_PASSAGE_CHARS,
-	locale = 'en'
+	locale = 'en',
+	speakerAt?: SpeakerAt
 ): Passage[] {
 	if (!Number.isInteger(maxChars) || maxChars < PASSAGE_MIN_CHARS) {
 		throw new RangeError(`maxChars must be an integer of at least ${PASSAGE_MIN_CHARS}`);
@@ -145,19 +176,22 @@ export function buildPassages(
 	let pieces: PassagePiece[] = [];
 	let length = 0;
 	let alone = false;
+	let speaker: number | undefined;
 	const flush = () => {
-		if (pieces.length) passages.push({ pieces });
+		if (pieces.length) passages.push(speaker === undefined ? { pieces } : { pieces, speaker });
 		pieces = [];
 		length = 0;
 		alone = false;
 	};
 
-	for (const unit of units(blocks, maxChars, locale)) {
+	for (const unit of units(blocks, maxChars, locale, speakerAt)) {
 		if (unit === 'break') {
 			flush();
 			continue;
 		}
-		if (alone || unit.alone || (pieces.length && length + 1 + unit.length > maxChars)) flush();
+		const full = pieces.length > 0 && length + 1 + unit.length > maxChars;
+		if (alone || unit.alone || full || unit.speaker !== speaker) flush();
+		speaker = unit.speaker;
 		const last = pieces.at(-1);
 		if (last && last.block === unit.block) last.end = unit.end;
 		else pieces.push({ block: unit.block, start: unit.start, end: unit.end });

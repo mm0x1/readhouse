@@ -26,7 +26,9 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const { settings, speech } = app();
 	try {
-		const hash = await speech.speak(text, settings.voice(), input.priority, request.signal);
+		// Pages from an e-reader arrive without their chapter, so the narrator reads everything.
+		const voice = { ...settings.voice(), mode: 'single' as const };
+		const hash = await speech.speak(text, voice, input.priority, request.signal);
 		return json({ audio: `/api/audio/${hash}` });
 	} catch (cause) {
 		speechFailure(cause);

@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import { app } from '#lib/server/app.js';
 import { speechFailure } from '#lib/server/speech-errors.js';
 import { readJson } from '#lib/server/http.js';
+import { liveVoice } from '#lib/server/voices.js';
 import type { RequestHandler } from './$types';
 
 /** How far preparing the whole book has got, or null when it isn't prepared. */
@@ -23,12 +24,13 @@ const ActionSchema = v.strictObject({
  */
 export const POST: RequestHandler = async ({ params, request }) => {
 	const { action } = await readJson(request, ActionSchema, 256);
-	const { library, preparer, settings, qwen } = app();
+	const services = app();
+	const { library, preparer, settings } = services;
 	if (!library.get(params.id)) error(404, 'No such book.');
 	if (action === 'start') {
 		try {
-			const voice = settings.voice();
-			preparer.start(params.id, voice, await qwen.snapshot(voice));
+			const voice = await liveVoice(services, settings.voice(), params.id);
+			preparer.start(params.id, voice.settings, voice.snapshot, voice);
 		} catch (cause) {
 			speechFailure(cause);
 		}

@@ -1,7 +1,7 @@
 /** The library: books, chapters, covers and reading progress. */
 
 import * as v from 'valibot';
-import { buildPassages } from '#lib/text/passages.js';
+import { buildPassages, type SpeakerAt, type Split } from '#lib/text/passages.js';
 import { countWords, type Block, type BookSource, type ParsedBook } from '#lib/book.js';
 import type {
 	BookSummary,
@@ -20,6 +20,9 @@ const BlocksSchema = v.array(
 		v.object({ type: v.literal('break') })
 	])
 );
+
+/** A character id for each quotation, by `block:start`. */
+const SpeakersSchema = v.record(v.string(), v.number());
 
 interface BookRow {
 	id: string;
@@ -97,9 +100,37 @@ export class Library {
 		};
 	}
 
-	/** A chapter with its passages built for `passageChars` (see passages.ts). */
-	chapter(id: string, position: number, passageChars: number): ChapterContent | null {
-		const key = `${id}:${position}:${passageChars}`;
+	/** A chapter's text alone; null when there is no such chapter. */
+	blocks(id: string, position: number): Block[] | null {
+		const row = this.db
+			.statement(`SELECT blocks FROM chapters WHERE book_id = ? AND position = ?`)
+			.get(id, position) as { blocks: string } | undefined;
+		return row ? v.parse(BlocksSchema, JSON.parse(row.blocks)) : null;
+	}
+
+	/** Who speaks in a chapter; null when the book has no cast yet (see cast.ts). */
+	#speakers(id: string, position: number, split: Split): SpeakerAt | null {
+		if (split === 'dialogue') return () => 0;
+		const row = this.db
+			.statement(
+				`SELECT l.speakers FROM casts c
+				 LEFT JOIN cast_lines l ON l.book_id = c.book_id AND l.chapter = ?
+				 WHERE c.book_id = ?`
+			)
+			.get(position, id) as { speakers: string | null } | undefined;
+		if (!row) return null;
+		const speakers = v.parse(SpeakersSchema, JSON.parse(row.speakers ?? '{}'));
+		return (block, start) => speakers[`${block}:${start}`] ?? 0;
+	}
+
+	/** A chapter with its passages built for `passageChars` and `split` (see passages.ts). */
+	chapter(
+		id: string,
+		position: number,
+		passageChars: number,
+		split?: Split
+	): ChapterContent | null {
+		const key = `${id}:${position}:${passageChars}:${split ?? ''}`;
 		const cached = this.#chapters.get(key);
 		if (cached) {
 			// Re-insert to mark as most recently used.
@@ -110,14 +141,16 @@ export class Library {
 		const row = this.db
 			.statement(`SELECT title, blocks FROM chapters WHERE book_id = ? AND position = ?`)
 			.get(id, position) as { title: string; blocks: string } | undefined;
-		if (!row) return null;
+		const speakerAt = split && this.#speakers(id, position, split);
+		if (!row || speakerAt === null) return null;
 		const blocks = v.parse(BlocksSchema, JSON.parse(row.blocks));
 		const chapter: ChapterContent = {
 			position,
 			title: row.title,
 			blocks,
-			passages: buildPassages(blocks, passageChars),
-			passageChars
+			passages: buildPassages(blocks, passageChars, 'en', speakerAt),
+			passageChars,
+			...(split && { split })
 		};
 		this.#chapters.set(key, chapter);
 		if (this.#chapters.size > CHAPTER_CACHE_SIZE) {

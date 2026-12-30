@@ -228,6 +228,27 @@ for (const theme of THEMES) {
 			await expect(page).toHaveScreenshot(`${theme}-settings-end.png`);
 		});
 
+		test('settings with more than one voice', async ({ page }) => {
+			await page.goto('/settings');
+			await expect(page.getByText(/^Connected/)).toBeVisible();
+			await page.getByLabel('Full cast').check();
+			await page.getByRole('combobox', { name: 'Dialogue voice' }).selectOption('clone:River');
+			await page.getByText('Who reads').scrollIntoViewIfNeeded();
+			await settle(page);
+			await expect(page.locator('#voice-settings')).toHaveScreenshot(`${theme}-voices.png`);
+		});
+
+		test('cast', async ({ page }) => {
+			const id = await addBook(page, 'Pride and Prejudice', 'Jane Austen', PRIDE);
+			await page.goto(`/book/${id}/cast`);
+			await page.getByRole('button', { name: 'Find the characters' }).click();
+			const anna = page.getByRole('combobox', { name: 'Anna' });
+			await expect(anna).toBeEnabled();
+			await anna.selectOption('clone:River');
+			await settle(page);
+			await expect(page).toHaveScreenshot(`${theme}-cast.png`);
+		});
+
 		test('book not found', async ({ page }) => {
 			await page.goto('/book/00000000-0000-4000-8000-000000000000');
 			await expect(page.getByRole('heading', { level: 1 })).toHaveText(

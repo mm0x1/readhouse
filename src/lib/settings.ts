@@ -30,6 +30,11 @@ export const CloneId = v.pipe(v.string(), v.regex(/^clone:[a-zA-Z0-9][a-zA-Z0-9_
 
 export const TrainedId = v.pipe(v.string(), v.regex(/^trained:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/));
 
+export const VoiceId = v.union([v.picklist(SPEAKERS), CloneId, TrainedId]);
+
+/** One voice for everything, a second one for dialogue, or a voice for each character. */
+export const MODES = ['single', 'dialogue', 'cast'] as const;
+
 export function acceptsDirections(id: string): boolean {
 	return SPEAKERS.some((speaker) => speaker === id);
 }
@@ -44,7 +49,11 @@ export function voiceName(id: string): string {
 
 export const VoiceSettingsSchema = v.pipe(
 	v.strictObject({
-		voice: v.union([v.picklist(SPEAKERS), CloneId, TrainedId]),
+		voice: VoiceId,
+		// Optional: books prepared before there were modes were read by one voice.
+		mode: v.optional(v.picklist(MODES), 'single'),
+		/** Null reads dialogue in the narrator's voice. */
+		dialogueVoice: v.optional(v.nullable(VoiceId), null),
 		instructions: v.pipe(v.string(), v.maxLength(500)),
 		language: v.picklist(LANGUAGES),
 		temperature: v.nullable(v.pipe(v.number(), v.minValue(0.1), v.maxValue(1))),
@@ -66,6 +75,8 @@ export type VoiceSettings = v.InferOutput<typeof VoiceSettingsSchema>;
 
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
 	voice: 'ryan',
+	mode: 'single',
+	dialogueVoice: null,
 	instructions: '',
 	language: 'en',
 	temperature: null,

@@ -3,7 +3,7 @@
  * library. Browser only; the server never creates a player.
  */
 
-import type { BookDetail, ChapterContent } from '#lib/library.js';
+import { passagesKey, type BookDetail, type ChapterContent } from '#lib/library.js';
 import { Player } from './player.svelte.js';
 import type { Position } from './position.js';
 
@@ -16,8 +16,8 @@ export const session = {
 
 	/** The player for this book, reusing the running one if it is the same book. */
 	open(book: BookDetail, start: Position, chapter: ChapterContent): Player {
-		// The same book, read with the same passage length: keep going.
-		if (current?.book.id === book.id && current.passageChars === chapter.passageChars) {
+		// The same book, cut into the same passages: keep going.
+		if (current?.book.id === book.id && current.passagesKey === passagesKey(chapter)) {
 			return current;
 		}
 		current?.saveNow();

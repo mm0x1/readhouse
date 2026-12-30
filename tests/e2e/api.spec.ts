@@ -4,6 +4,7 @@
  */
 
 import { expect, test, type APIRequestContext } from '@playwright/test';
+import type { ChapterContent } from '../../src/lib/library.js';
 import { strToU8, zipSync } from 'fflate';
 import { hasFfmpeg, lockedURL } from './books.js';
 
@@ -106,6 +107,55 @@ test('imports an EPUB and serves its chapters and cover', async ({ request }) =>
 	expect(cover.headers()['content-security-policy']).toContain('sandbox');
 });
 
+test('cuts a chapter where the dialogue changes voice, only when asked', async ({ request }) => {
+	const added = await upload(request, Buffer.from('"In this?" she said. It rained.'), 'box.txt');
+	const { id } = (await added.json()) as { id: string };
+	const chapter = (query: string) => request.get(`/api/books/${id}/chapters/0?chars=125${query}`);
+	const one = (await (await chapter('')).json()) as ChapterContent;
+	expect(one.passages).toHaveLength(1);
+	expect(one).not.toHaveProperty('split');
+	const two = (await (await chapter('&split=dialogue')).json()) as ChapterContent;
+	expect(two.split).toBe('dialogue');
+	expect(two.passages.map((passage) => passage.speaker)).toEqual([0, undefined]);
+	expect((await chapter('&split=everyone')).status()).toBe(400);
+
+	const speech = (data: object) =>
+		request.post('/api/speech', {
+			data: { bookId: id, chapter: 0, passage: 1, chars: 125, priority: 'now', ...data }
+		});
+	expect((await speech({ split: 'dialogue' })).status()).toBe(200);
+	// Passage 1 only exists once the dialogue has been cut out.
+	expect((await speech({})).status()).toBe(422);
+	expect((await speech({ split: 'everyone' })).status()).toBe(400);
+});
+
+test('finds a book\u2019s characters and gives them voices', async ({ request }) => {
+	const added = await upload(request, Buffer.from('"Yes," she said.\n\n"No."\n\n"Well."'), 'c.txt');
+	const { id } = (await added.json()) as { id: string };
+	const cast = `/api/books/${id}/cast`;
+	expect(await (await request.get(cast)).json()).toEqual({ state: 'none', problem: null });
+	// There is nothing to cut by until the speakers are known.
+	const chapter = () => request.get(`/api/books/${id}/chapters/0?chars=125&split=cast`);
+	expect((await chapter()).status()).toBe(404);
+	expect((await request.post(cast, { data: {} })).status()).toBe(202);
+	await expect
+		.poll(async () => ((await (await request.get(cast)).json()) as { state: string }).state)
+		.toBe('ready');
+	const { passages } = (await (await chapter()).json()) as ChapterContent;
+	expect(passages.map((passage) => passage.speaker)).toEqual([1, undefined, 2, 0]);
+
+	const assign = (data: object) => request.put(cast, { data });
+	expect((await assign({ character: 1, voice: 'clone:River' })).status()).toBe(204);
+	expect((await assign({ character: 1, voice: null })).status()).toBe(204);
+	expect((await assign({ character: 9, voice: null })).status()).toBe(404);
+	expect((await assign({ character: 1, voice: 'clone:Missing' })).status()).toBe(422);
+	for (const bad of [{ character: 0, voice: null }, { character: 1 }, { character: 1, voice: 'x' }])
+		expect((await assign(bad)).status()).toBe(400);
+	const nowhere = '/api/books/00000000-0000-4000-8000-000000000000/cast';
+	expect((await request.get(nowhere)).status()).toBe(404);
+	expect((await request.post(nowhere, { data: {} })).status()).toBe(404);
+});
+
 test('imports plain text and AO3 pastes', async ({ request }) => {
 	const txt = await upload(
 		request,
@@ -182,6 +232,8 @@ test('validates every input', async ({ request }) => {
 	const saved = await (await request.get('/api/settings/voice')).json();
 	for (const changes of [
 		{ voice: 'old.wav' },
+		{ mode: 'opera' },
+		{ dialogueVoice: 'old.wav' },
 		{ language: 'xx' },
 		{ narratorEnabled: false },
 		{ instructions: 'x'.repeat(501) },
@@ -199,6 +251,13 @@ test('validates every input', async ({ request }) => {
 	expect(
 		(
 			await request.put('/api/settings/voice', { data: { ...saved, voice: 'clone:Missing' } })
+		).status()
+	).toBe(422);
+	expect(
+		(
+			await request.put('/api/settings/voice', {
+				data: { ...saved, mode: 'dialogue', dialogueVoice: 'clone:Missing' }
+			})
 		).status()
 	).toBe(422);
 	expect(await (await request.get('/api/settings/voice')).json()).toEqual(saved);

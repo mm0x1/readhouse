@@ -3,7 +3,12 @@
 	import { onMount, tick } from 'svelte';
 	import { offlineAvailable, savedChapters } from '#lib/client/offline.js';
 	import { resolve } from '$app/paths';
-	import type { BookDetail, ChapterContent, SearchHit } from '#lib/library.js';
+	import {
+		passagesKey,
+		type BookDetail,
+		type ChapterContent,
+		type SearchHit
+	} from '#lib/library.js';
 	import Button from '#lib/ui/Button.svelte';
 	import ListRow from '#lib/ui/ListRow.svelte';
 	import Progress from '#lib/ui/Progress.svelte';
@@ -23,11 +28,14 @@
 	let {
 		book,
 		chapter: initialChapter,
-		start
+		start,
+		cast = false
 	}: {
 		book: BookDetail;
 		chapter: ChapterContent;
 		start: Position;
+		/** Offers a voice for each character. */
+		cast?: boolean;
 	} = $props();
 
 	// Created once per book (the page keys this component by book id).
@@ -108,7 +116,7 @@
 
 	onMount(() => {
 		canSave = offlineAvailable();
-		void savedChapters(book.id, chapter.passageChars).then((set) => (saved = set));
+		void savedChapters(book.id, passagesKey(chapter)).then((set) => (saved = set));
 		const changed = () => {
 			if (fullscreen && !document.fullscreenElement) showFullscreen(false);
 		};
@@ -546,6 +554,13 @@
 			{/if}
 		{/each}
 	{/if}
+	{#if cast}
+		<div class="cast">
+			<Button variant="outline" href={resolve('/book/[id=uuid]/cast', { id: book.id })}>
+				Choose the cast
+			</Button>
+		</div>
+	{/if}
 	<PrepareBook bookId={book.id} onchange={() => invalidateAll()} />
 {/snippet}
 
@@ -956,6 +971,10 @@
 		flex: none;
 		max-height: 25dvh;
 		overflow-y: auto;
+	}
+
+	.cast {
+		padding-block: var(--space-3);
 	}
 
 	/* Under the row's title and figure, not under its button. */

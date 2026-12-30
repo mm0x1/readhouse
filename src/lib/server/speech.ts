@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import type { VoiceSettings } from '#lib/settings.js';
 import type { Qwen, Snapshot } from './qwen.js';
 import type { Database } from './db.js';
+import { level } from './level.js';
 import type { Transcoder } from './transcode.js';
 
 export type Priority = 'now' | 'soon' | 'later';
@@ -95,7 +96,9 @@ export class Speech {
 			settings.temperature,
 			settings.repetitionPenalty
 		];
-		const material = JSON.stringify([...parts, text]);
+		// Clips that sit next to another voice are levelled (see level.ts), so they sound different.
+		const levelled = settings.mode === 'single' ? [] : ['level', 1];
+		const material = JSON.stringify([...parts, ...levelled, text]);
 		return createHash('sha256').update(material).digest('hex');
 	}
 
@@ -232,7 +235,8 @@ export class Speech {
 		await this.#dirReady;
 		const { signal } = job.controller;
 		signal.throwIfAborted();
-		const wav = await this.qwen.generate(job.text, job.settings, job.snapshot, signal);
+		const made = await this.qwen.generate(job.text, job.settings, job.snapshot, signal);
+		const wav = job.settings.mode === 'single' ? made : level(made);
 		let mime = 'audio/wav';
 		const finalPath = join(this.dir, job.hash);
 		const downloadPath = `${finalPath}.${process.pid}.download`;

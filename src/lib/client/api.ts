@@ -8,7 +8,9 @@
 import type {
 	BookDetail,
 	BookSummary,
+	CastStatus,
 	ChapterContent,
+	Character,
 	Preparation,
 	SearchResults
 } from '#lib/library.js';
@@ -16,6 +18,7 @@ import type { VoiceSettings } from '#lib/settings.js';
 import type { SpeechResult, StreamState } from '#lib/speech.js';
 import type { BufferSettings } from '#lib/reader/buffer.js';
 import type { ServerStatus } from '#lib/status.js';
+import type { Split } from '#lib/text/passages.js';
 
 export class ApiError extends Error {
 	constructor(
@@ -62,6 +65,7 @@ export interface SpeechRequest {
 	passage: number;
 	/** The passage length the chapter's passages were built with. */
 	chars: number;
+	split?: Split;
 	priority: 'now' | 'soon';
 }
 
@@ -69,9 +73,12 @@ export const api = {
 	status: (signal?: AbortSignal) => send<ServerStatus>('GET', '/api/status', undefined, { signal }),
 	books: () => send<BookSummary[]>('GET', '/api/books'),
 	book: (id: string) => send<BookDetail>('GET', `/api/books/${id}`),
-	/** `chars` is part of the URL, so a cached chapter always carries matching passages. */
-	chapter: (id: string, position: number, chars: number) =>
-		send<ChapterContent>('GET', `/api/books/${id}/chapters/${position}?chars=${chars}`),
+	/** `chars` and `split` are in the URL, so a cached chapter always carries matching passages. */
+	chapter: (id: string, position: number, chars: number, split?: Split) =>
+		send<ChapterContent>(
+			'GET',
+			`/api/books/${id}/chapters/${position}?chars=${chars}${split ? `&split=${split}` : ''}`
+		),
 	search: (id: string, query: string, signal?: AbortSignal) =>
 		send<SearchResults>(
 			'GET',
@@ -109,6 +116,10 @@ export const api = {
 	preparation: (id: string) => send<Preparation | null>('GET', `/api/books/${id}/prepare`),
 	prepare: (id: string, action: 'start' | 'continue' | 'stop' | 'forget') =>
 		send<Preparation | null>('POST', `/api/books/${id}/prepare`, { action }),
+	cast: (id: string) => send<CastStatus>('GET', `/api/books/${id}/cast`),
+	findCast: (id: string) => send<CastStatus>('POST', `/api/books/${id}/cast`),
+	castVoice: (id: string, character: number, voice: Character['voice']) =>
+		send<void>('PUT', `/api/books/${id}/cast`, { character, voice }),
 	previewVoice: async (settings: VoiceSettings, signal?: AbortSignal): Promise<Blob> => {
 		const response = await fetch('/api/qwen/preview', {
 			method: 'POST',

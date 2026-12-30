@@ -11,17 +11,19 @@
 
 import * as v from 'valibot';
 import type { Preparation } from '#lib/library.js';
-import { DEFAULT_VOICE_SETTINGS, VoiceSettingsSchema, type VoiceSettings } from '#lib/settings.js';
+import { DEFAULT_VOICE_SETTINGS, VoiceId, VoiceSettingsSchema } from '#lib/settings.js';
 import { passageText } from '#lib/text/passages.js';
-import type { Snapshot } from './qwen.js';
 import type { Database } from './db.js';
 import type { Library } from './library.js';
 import { SpeechCancelled, type Speech } from './speech.js';
+import { clipVoice, splitFor, type BookVoice } from './voices.js';
 
 interface Row {
 	settings: string;
 	engine: string | null;
 	model: string | null;
+	others: string;
+	speakers: string | null;
 	state: Preparation['state'];
 	done: number;
 	total: number;
@@ -29,11 +31,12 @@ interface Row {
 	finished_at: number | null;
 }
 
-/** What a prepared book is read with. */
-export interface BookVoice {
-	settings: VoiceSettings;
-	snapshot: Snapshot;
-}
+const OthersSchema = v.record(
+	v.string(),
+	v.object({ engine: v.nullable(v.string()), model: v.nullable(v.string()) })
+);
+
+const SpeakersSchema = v.record(v.string(), VoiceId);
 
 export class Preparer {
 	readonly #waiting: string[] = [];
@@ -55,7 +58,7 @@ export class Preparer {
 	#row(bookId: string): Row | undefined {
 		return this.db
 			.statement(
-				`SELECT settings, engine, model, state, done, total, message, finished_at
+				`SELECT settings, engine, model, others, speakers, state, done, total, message, finished_at
 				 FROM prepared_books WHERE book_id = ?`
 			)
 			.get(bookId) as Row | undefined;
@@ -69,7 +72,14 @@ export class Preparer {
 		if (!row.engine?.startsWith('qwen3:')) return archivedVoice(row, saved);
 		const parsed = v.safeParse(VoiceSettingsSchema, saved);
 		if (!parsed.success) return null;
-		return { settings: parsed.output, snapshot: { engine: row.engine, model: row.model } };
+		return {
+			settings: parsed.output,
+			snapshot: { engine: row.engine, model: row.model },
+			// As it was made, even if the book's speakers have been found since.
+			split: splitFor(parsed.output, row.speakers !== null),
+			others: v.parse(OthersSchema, JSON.parse(row.others)),
+			speakers: row.speakers === null ? null : v.parse(SpeakersSchema, JSON.parse(row.speakers))
+		};
 	}
 
 	status(bookId: string): Preparation | null {
@@ -86,21 +96,35 @@ export class Preparer {
 					: row.message,
 			...(voice.snapshot.archivedKey && { remake: true }),
 			voice: voice.settings.voice,
+			others: Object.keys(voice.others ?? {}),
 			model: row.model,
 			passageChars: voice.settings.passageChars,
 			finishedAt: row.finished_at
 		};
 	}
 
-	/** Starts afresh with these settings and Qwen3-TTS's engine and model, replacing any earlier. */
-	start(bookId: string, settings: VoiceSettings, snapshot: Snapshot): void {
+	/** Starts afresh with these settings, voices and models, replacing any earlier. */
+	start(
+		bookId: string,
+		settings: BookVoice['settings'],
+		snapshot: BookVoice['snapshot'],
+		{ others = {}, speakers = null }: Pick<BookVoice, 'others' | 'speakers'> = {}
+	): void {
 		this.forget(bookId);
 		this.db
 			.statement(
-				`INSERT INTO prepared_books (book_id, settings, engine, model, state, started_at)
-				 VALUES (?, ?, ?, ?, 'preparing', ?)`
+				`INSERT INTO prepared_books (book_id, settings, engine, model, others, speakers, state, started_at)
+				 VALUES (?, ?, ?, ?, ?, ?, 'preparing', ?)`
 			)
-			.run(bookId, JSON.stringify(settings), snapshot.engine, snapshot.model, Date.now());
+			.run(
+				bookId,
+				JSON.stringify(settings),
+				snapshot.engine,
+				snapshot.model,
+				JSON.stringify(others),
+				speakers && JSON.stringify(speakers),
+				Date.now()
+			);
 		this.#enqueue(bookId);
 	}
 
@@ -171,7 +195,7 @@ export class Preparer {
 		if (!book || !voice) return;
 		const chars = voice.settings.passageChars;
 		const chapters = Array.from({ length: book.chapterCount }, (_, index) =>
-			this.library.chapter(bookId, index, chars)
+			this.library.chapter(bookId, index, chars, voice.split)
 		);
 		const total = chapters.reduce((sum, chapter) => sum + (chapter?.passages.length ?? 0), 0);
 		this.db.statement(`UPDATE prepared_books SET total = ? WHERE book_id = ?`).run(total, bookId);
@@ -185,13 +209,8 @@ export class Preparer {
 			for (const chapter of chapters) {
 				for (const passage of chapter?.passages ?? []) {
 					const text = passageText(chapter!.blocks, passage);
-					const hash = await this.speech.speak(
-						text,
-						voice.settings,
-						'later',
-						signal,
-						voice.snapshot
-					);
+					const { settings, snapshot } = clipVoice(voice, passage.speaker);
+					const hash = await this.speech.speak(text, settings, 'later', signal, snapshot);
 					pin.run(bookId, hash);
 					progress.run(++done, bookId);
 				}

@@ -5,17 +5,20 @@
 	/** An optional visual sample can stand in for the ballot mark and label. */
 	let {
 		label,
+		badge,
 		children,
 		...rest
 	}: Omit<HTMLInputAttributes, 'type'> & {
 		readonly label: string;
+		/** Shown after the label, e.g. a Badge. */
+		readonly badge?: Snippet;
 		readonly children?: Snippet;
 	} = $props();
 </script>
 
 <label class="choice" class:sample={!!children}>
 	<input type="radio" aria-label={children ? label : undefined} {...rest} />
-	{#if children}{@render children()}{:else}<span>{label}</span>{/if}
+	{#if children}{@render children()}{:else}<span>{label}</span>{@render badge?.()}{/if}
 </label>
 
 <style>

@@ -20,6 +20,8 @@ passages. Pick up where you left off on another device.
   from **Contents** or tap a paragraph to listen from there.
 - Preview nine built-in voices, clone a voice from a recording and transcript, or
   [design a narrator from a description](#design-a-voice). All use Qwen3-TTS.
+- Read dialogue in a second voice, or give each character their own. Both are
+  [experimental](#more-than-one-voice).
 - Adjust playback speed, set a sleep timer and follow the highlighted passage. Reading
   preferences stay on each device. Books, progress and voice settings are shared.
 - Prepare an entire audiobook on the server or save individual chapters to a phone for
@@ -129,6 +131,15 @@ names and troubleshooting.
 
 ![Voice settings with the Ryan preset and a sample reading direction](docs/screenshots/desktop-voice.png)
 
+### More than one voice
+
+**Settings → Voice → Who reads** has two experimental modes besides the usual single voice:
+
+- **Narrator and dialogue** reads everything in double quotation marks in a second voice.
+- **Full cast** works out who says each line, so you can give the main characters their own
+  voices. It needs one more install, `mise run setup-cast`, and it makes mistakes. See
+  [Full cast](docs/setup.md#full-cast) for how well it does and how to set it up.
+
 ### Design a voice
 
 You can make a new narrator without a recording. After `mise run setup-qwen`,
@@ -182,5 +193,6 @@ Readhouse is [MIT licensed](LICENSE). The separately downloaded
 [CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice),
 [Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) and
 [VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) have their own licenses.
+So do [ModernBookNLP](https://github.com/gasmichel/ModernBookNLP_QA) and the models it uses for a full cast.
 
 A Motherhouse app.

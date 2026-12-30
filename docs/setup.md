@@ -11,6 +11,7 @@ Qwen3-TTS. A browser only needs to reach the reader.
 | Find the installed files | [Locations and overrides](#locations-and-overrides) |
 | Add a cloned voice | [Voice recordings](#voice-recordings) |
 | Create a voice from a description | [Design a voice](#design-a-voice) |
+| Give characters their own voices | [Full cast](#full-cast) |
 | Connect another device | [Listen on a phone](#listen-on-a-phone) |
 | Keep the library safe | [Storage and backups](#storage-and-backups) |
 | Update an existing install | [Updates](#updates) |
@@ -89,6 +90,7 @@ command does not install anything, access the network or load models.
 | `models/` inside the installation | CustomVoice, Base and optional VoiceDesign weights |
 | `models/trained/<name>/` inside the installation | A local single-speaker Qwen3-TTS checkpoint for each trained narrator |
 | `voices/` inside the installation | Your recordings and transcripts |
+| `cast/` inside the installation | Optional speaker detection for a full cast, with its own Python environment |
 | `data/` inside the repository by default | Reader database, cached audio, and signing key if a passcode is enabled |
 
 The launcher reads **shell environment variables**. Export overrides before both setup
@@ -175,6 +177,29 @@ digits with optional hyphens or underscores after the first character. The names
 Restart Qwen, refresh voices in **Settings**, then choose **Trained voices → Cedar**.
 Use **Hear this voice** before saving. Replacing a checkpoint changes its audio
 cache key. Existing prepared books retain their recordings.
+
+## Full cast
+
+A full cast is experimental. Readhouse finds the dialogue by its double quotation marks.
+[ModernBookNLP](https://github.com/gasmichel/ModernBookNLP_QA) then works out who says each
+line, once per book.
+
+1. Run `mise run setup-cast` after `mise run setup-qwen`. It downloads about 4.6 GB of
+   models plus Python packages and takes about 12 GB of disk. Restart Qwen3-TTS.
+2. In **Settings → Voice → Who reads**, choose **Full cast** and a **Dialogue voice**. Save.
+3. Open a book, then **Contents → Choose the cast → Find the characters**. A novel takes a
+   minute or two and needs about 5 GB of free GPU memory while it runs. New passages
+   take longer meanwhile. The models are unloaded as soon as it finishes.
+4. Give the main characters a voice. Each choice is saved at once and applies to new passages.
+   If one person is listed under two names, give both the same voice.
+
+Expect mistakes. On three labelled novels, with voices for the six characters who speak most,
+2–10% of lines were read in another character's voice and 12–20% of all lines belonged to one
+of those six but fell back to the dialogue voice. First-person narrators and long exchanges
+without "she said" are the hardest. Lines cannot be corrected one by one.
+
+Books with single quotation marks, or dialogue set off by dashes, are read by the narrator.
+An audiobook keeps the voices it was made with until you make it again.
 
 ## Voice recordings
 

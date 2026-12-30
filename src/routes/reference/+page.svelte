@@ -179,6 +179,9 @@
 				<Radio name="ref-theme" value="light" label="Light" checked />
 				<Radio name="ref-theme" value="dark" label="Dark" />
 				<Radio name="ref-theme" value="sepia" label="Sepia" />
+				<Radio name="ref-theme" value="mode" label="With a badge">
+					{#snippet badge()}<Badge>Experimental</Badge>{/snippet}
+				</Radio>
 			</fieldset>
 			<Slider id="ref-slider" label="Temperature" min="0.1" max="1" step="0.05" bind:value={slider}>
 				{#snippet after()}{slider.toFixed(2)}{/snippet}

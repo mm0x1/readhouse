@@ -4,6 +4,7 @@ import { readJson } from '#lib/server/http.js';
 import { speechFailure } from '#lib/server/speech-errors.js';
 import type { SpeechResult } from '#lib/speech.js';
 import { narration, SpeechSchema } from '#lib/server/narration.js';
+import { bookVoice, clipVoice } from '#lib/server/voices.js';
 import type { RequestHandler } from './$types';
 
 /**
@@ -12,19 +13,17 @@ import type { RequestHandler } from './$types';
  */
 export const POST: RequestHandler = async ({ request }) => {
 	const input = await readJson(request, SpeechSchema, 1024);
-	const { library, settings, speech, preparer } = app();
-	// A prepared book is read with what it was prepared with: no need to ask Qwen3-TTS.
-	const prepared = preparer.voice(input.bookId);
-
-	const { chapter, text } = narration(library, input);
+	const services = app();
+	const { chapter, passage, text } = narration(services.library, input);
 
 	try {
-		const hash = await speech.speak(
+		const voice = clipVoice(await bookVoice(services, input.bookId), passage.speaker);
+		const hash = await services.speech.speak(
 			text,
-			prepared?.settings ?? settings.voice(),
+			voice.settings,
 			input.priority,
 			request.signal,
-			prepared?.snapshot ?? null
+			voice.snapshot
 		);
 		return json({
 			audio: `/api/audio/${hash}`,

@@ -16,17 +16,20 @@
 		writeBuffer,
 		type BufferSettings
 	} from '#lib/reader/buffer.js';
-	import { acceptsDirections, LANGUAGES, voiceName, type VoiceSettings } from '#lib/settings.js';
+	import { acceptsDirections, LANGUAGES, MODES, type VoiceSettings } from '#lib/settings.js';
 	import { PASSAGE_MAX_CHARS, PASSAGE_MIN_CHARS, speechSeconds } from '#lib/text/passages.js';
 	import type { ServerStatus } from '#lib/status.js';
 	import { session } from '#lib/reader/session.svelte.js';
 	import TextField from '#lib/ui/TextField.svelte';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Confirm from '#lib/ui/Confirm.svelte';
+	import Radio from '#lib/ui/Radio.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Slider from '#lib/ui/Slider.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 	import { toasts } from '#lib/ui/toasts.svelte.js';
+	import VoiceOptions from '#lib/reader/VoiceOptions.svelte';
 	import ReadingPreferences from './ReadingPreferences.svelte';
 	import type { PageProps } from './$types';
 
@@ -61,12 +64,17 @@
 
 	const voices = $derived(status?.qwen.voices ?? []);
 	const profile = $derived(voices.find(({ id }) => id === voice.voice));
-	const voiceGroups = $derived([
-		{ label: 'Built-in voices', choices: voices.filter((entry) => entry.model === 'CustomVoice') },
-		{ label: 'Trained voices', choices: voices.filter((entry) => entry.id.startsWith('trained:')) },
-		{ label: 'Cloned voices', choices: voices.filter((entry) => entry.model === 'Base') }
-	]);
-	let previewing = $state(false);
+	const MODE_NAMES: Record<VoiceSettings['mode'], string> = {
+		single: 'One voice',
+		dialogue: 'Narrator and dialogue',
+		cast: 'Full cast'
+	};
+	const isVoice = (id: string | null): id is VoiceSettings['voice'] =>
+		voices.some((entry) => entry.id === id);
+	const dialogueMissing = $derived(
+		!!status && !!voice.dialogueVoice && !isVoice(voice.dialogueVoice)
+	);
+	let previewing = $state<string | null>(null);
 	let stopPreview = () => {};
 
 	function chooseVoice(id: string) {
@@ -75,7 +83,7 @@
 		if (!acceptsDirections(id)) voice.instructions = '';
 	}
 
-	async function preview() {
+	async function preview(id: VoiceSettings['voice']) {
 		stopPreview();
 		const controller = new AbortController();
 		// Start within the tap so iOS also permits the generated audio to play.
@@ -85,13 +93,17 @@
 			controller.abort();
 			audio.pause();
 			if (url) URL.revokeObjectURL(url);
-			previewing = false;
+			previewing = null;
 		};
-		previewing = true;
+		previewing = id;
 		session.player?.pause();
 		audio.play().catch(() => undefined);
 		try {
-			const blob = await api.previewVoice(voice, controller.signal);
+			const blob = await api.previewVoice(
+				// Directions are written for the narrator.
+				{ ...voice, voice: id, instructions: id === voice.voice ? voice.instructions : '' },
+				controller.signal
+			);
 			if (controller.signal.aborted) return;
 			url = URL.createObjectURL(blob);
 			audio.src = url;
@@ -104,7 +116,7 @@
 			const reason = error instanceof Error ? ' ' + error.message : '';
 			toasts.show('The voice couldn\u2019t be previewed.' + reason, { problem: true });
 		} finally {
-			if (!controller.signal.aborted) previewing = false;
+			if (!controller.signal.aborted) previewing = null;
 		}
 	}
 
@@ -195,33 +207,9 @@
 				bind:value={() => voice.voice, chooseVoice}
 				disabled={!voices.length}
 			>
-				{#if !profile}
-					<option value={voice.voice}>{voiceName(voice.voice)}</option>
-				{/if}
-				{#each voiceGroups as group (group.label)}
-					{#if group.choices.length}
-						<optgroup label={group.label}>
-							{#each group.choices as option (option.id)}
-								<option value={option.id}>{voiceName(option.id)}</option>
-							{/each}
-						</optgroup>
-					{/if}
-				{/each}
+				<VoiceOptions {voices} chosen={voice.voice} />
 			</Select>
-			{#if profile}
-				{@const action = previewing ? 'Preparing…' : 'Hear this voice'}
-				<Button
-					variant="outline"
-					icon={previewing ? undefined : 'play'}
-					aria-label={action}
-					title={action}
-					disabled={previewing}
-					onclick={preview}
-				>
-					{#if previewing}<Spinner />{/if}
-					<span>{action}</span>
-				</Button>
-			{/if}
+			{#if profile}{@render hear(profile.id, 'Hear this voice')}{/if}
 		</div>
 		{#if profile}
 			<p class="note" aria-live="polite">
@@ -246,6 +234,57 @@
 				hint="Optional directions for the built-in CustomVoice narrators."
 				bind:value={voice.instructions}
 			/>
+		{/if}
+
+		<fieldset>
+			<legend>Who reads</legend>
+			{#each MODES as mode (mode)}
+				<Radio
+					name="mode"
+					value={mode}
+					label={MODE_NAMES[mode]}
+					checked={voice.mode === mode}
+					onchange={() => (voice.mode = mode)}
+				>
+					{#snippet badge()}{#if mode !== 'single'}<Badge>Experimental</Badge>{/if}{/snippet}
+				</Radio>
+			{/each}
+		</fieldset>
+		{#if voice.mode !== 'single'}
+			<p class="note">
+				{#if voice.mode === 'cast'}
+					Readhouse works out who says each line, then you give the main characters a voice under
+					<strong>Choose the cast</strong> in each book&rsquo;s Contents. It makes mistakes: expect some
+					lines in another character&rsquo;s voice. The dialogue voice reads everyone else, and every
+					line it isn&rsquo;t sure about.
+				{:else}
+					Every character shares the dialogue voice.
+				{/if}
+				Dialogue is found by its double quotation marks, so a book without them stays in one voice, and
+				a quotation can sometimes be read by the wrong one. Changing voice makes shorter clips, which
+				take longer to prepare.
+			</p>
+			<div class="voice-picker">
+				<Select
+					id="dialogue-voice"
+					label="Dialogue voice"
+					bind:value={
+						() => voice.dialogueVoice ?? '', (id) => (voice.dialogueVoice = isVoice(id) ? id : null)
+					}
+					disabled={!voices.length}
+				>
+					<option value="">Same as the narrator</option>
+					<VoiceOptions {voices} chosen={voice.dialogueVoice} />
+				</Select>
+				{#if isVoice(voice.dialogueVoice)}
+					{@render hear(voice.dialogueVoice, 'Hear the dialogue voice')}
+				{/if}
+			</div>
+			{#if dialogueMissing}
+				<p class="problem">
+					The dialogue voice is missing. Choose another voice or restore its recording.
+				</p>
+			{/if}
 		{/if}
 
 		<Select id="language" label="Language" bind:value={voice.language}>
@@ -439,6 +478,21 @@
 	</section>
 </main>
 
+{#snippet hear(id: VoiceSettings['voice'], label: string)}
+	{@const action = previewing === id ? 'Preparing…' : label}
+	<Button
+		variant="outline"
+		icon={previewing === id ? undefined : 'play'}
+		aria-label={action}
+		title={action}
+		disabled={previewing !== null}
+		onclick={() => preview(id)}
+	>
+		{#if previewing === id}<Spinner />{/if}
+		<span>{action}</span>
+	</Button>
+{/snippet}
+
 {#snippet heading(id: string, title: string, scope: string)}
 	<div class="heading">
 		<h2 {id}>{title}</h2>
@@ -589,6 +643,18 @@
 
 	.settings :global(.field select) {
 		text-overflow: ellipsis;
+	}
+
+	fieldset {
+		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: none;
+	}
+
+	legend {
+		padding: 0;
+		font-weight: var(--weight-bold);
 	}
 
 	.voice-picker {

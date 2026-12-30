@@ -24,6 +24,8 @@ export interface FakeQwen {
 	/** Text of every generation request, in order. */
 	generated: string[];
 	readonly last: unknown;
+	/** The last book sent to have its speakers found. */
+	readonly cast: { text: string; quotes: [number, number][] } | null;
 	setRevision(revision: string): void;
 	setDelay(ms: number): void;
 	setFailing(failing: boolean): void;
@@ -68,6 +70,7 @@ export async function startFakeQwen(options: FakeQwenOptions = {}): Promise<Fake
 	const voices = options.voices ?? ['ryan', 'aiden', 'serena', 'clone:River'];
 	let revision = 'a'.repeat(40);
 	let last: unknown = null;
+	let cast: FakeQwen['cast'] = null;
 	const server = createServer(async (request, response) => {
 		if (!ready) return void response.writeHead(503).end();
 		const catalog = voices.map((id) => ({
@@ -83,6 +86,26 @@ export async function startFakeQwen(options: FakeQwenOptions = {}): Promise<Fake
 			response.writeHead(200, { 'content-type': 'application/json' });
 			response.end(JSON.stringify({ engine: 'qwen3', voices: catalog }));
 			return;
+		}
+		if (request.url === '/v1/cast' && request.method === 'POST') {
+			const { text, quotes } = JSON.parse(await readBody(request)) as {
+				text: string;
+				quotes: [number, number][];
+			};
+			cast = { text, quotes };
+			response.writeHead(200, { 'content-type': 'application/json' });
+			// The service sends spaces while it works.
+			response.write(' ');
+			if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+			if (failing) return void response.end('{"error": "scan failed"}');
+			// Two people take turns, and every third line could be anybody's.
+			const speakers = quotes.map((_, i) => [0, 7, null][i % 3]);
+			const lines = (id: number) => speakers.filter((speaker) => speaker === id).length;
+			const characters = [
+				{ id: 0, name: 'Anna', lines: lines(0) },
+				{ id: 7, name: null, lines: lines(7) }
+			].filter((character) => character.lines);
+			return void response.end(JSON.stringify({ characters, speakers }));
 		}
 		if (request.url !== '/v1/speech' || request.method !== 'POST')
 			return void response.writeHead(404).end();
@@ -111,6 +134,9 @@ export async function startFakeQwen(options: FakeQwenOptions = {}): Promise<Fake
 		generated,
 		get last() {
 			return last;
+		},
+		get cast() {
+			return cast;
 		},
 		setRevision: (next) => (revision = next),
 		setDelay: (ms) => (delay = ms),

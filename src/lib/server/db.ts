@@ -103,6 +103,25 @@ export const MIGRATIONS: readonly string[] = [
 	CREATE TRIGGER books_search_delete AFTER DELETE ON books BEGIN
 		DELETE FROM block_search WHERE book_id = old.id;
 	END;
+	`,
+	// More than one voice: who says what in a book, and what a prepared book was made with. `others`
+	// holds the engine and model of each voice besides the narrator's, by voice id; `speakers` the
+	// voice id of each character, by character id (null when it was not read by a cast).
+	`
+	CREATE TABLE casts (
+		book_id    TEXT PRIMARY KEY REFERENCES books (id) ON DELETE CASCADE,
+		characters TEXT NOT NULL
+	) STRICT, WITHOUT ROWID;
+
+	CREATE TABLE cast_lines (
+		book_id  TEXT NOT NULL REFERENCES casts (book_id) ON DELETE CASCADE,
+		chapter  INTEGER NOT NULL CHECK (chapter >= 0),
+		speakers TEXT NOT NULL,
+		PRIMARY KEY (book_id, chapter)
+	) STRICT, WITHOUT ROWID;
+
+	ALTER TABLE prepared_books ADD COLUMN others TEXT NOT NULL DEFAULT '{}';
+	ALTER TABLE prepared_books ADD COLUMN speakers TEXT;
 	`
 ];
 

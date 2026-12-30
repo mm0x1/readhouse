@@ -5,9 +5,9 @@ import type { StreamState } from '#lib/speech.js';
 import { Playlist } from './hls.js';
 import type { Library } from './library.js';
 import { narration, type StreamInput } from './narration.js';
-import type { BookVoice } from './prepare.js';
 import type { Speech } from './speech.js';
 import type { Ffmpeg } from './transcode.js';
+import { clipVoice, type BookVoice } from './voices.js';
 
 /**
  * A Home Screen web app can be suspended between passages. Native HLS segment
@@ -44,15 +44,11 @@ class BookStream {
 
 	async #append(position: Position, priority: 'now' | 'soon', signal: AbortSignal) {
 		signal.throwIfAborted();
-		const { bookId, chars, chapterOnly } = this.input;
-		const { chapter, text } = narration(this.library, { bookId, chars, ...position });
-		const hash = await this.speech.speak(
-			text,
-			this.voice.settings,
-			priority,
-			signal,
-			this.voice.snapshot
-		);
+		const { bookId, chars, split, chapterOnly } = this.input;
+		const place = { bookId, chars, split, chapter: position.chapter, passage: position.passage };
+		const { chapter, passage, text } = narration(this.library, place);
+		const { settings, snapshot } = clipVoice(this.voice, passage.speaker);
+		const hash = await this.speech.speak(text, settings, priority, signal, snapshot);
 		signal.throwIfAborted();
 		await this.#playlist.append(position, hash);
 		if (this.#playlist.limited) {
@@ -62,7 +58,7 @@ class BookStream {
 		this.#next = nextInChapter(chapter, position);
 		if (this.#next || chapterOnly) return;
 		for (let i = position.chapter + 1; ; i++) {
-			const next = this.library.chapter(bookId, i, chars);
+			const next = this.library.chapter(bookId, i, chars, split);
 			if (!next) return;
 			if (next.passages.length) {
 				this.#next = { chapter: i, passage: 0 };

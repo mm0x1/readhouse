@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import type { VoiceSettings } from '#lib/settings.js';
+import { voiceName, type VoiceSettings } from '#lib/settings.js';
 import { CatalogSchema, type QwenVoice } from '#lib/status.js';
 
 export class QwenError extends Error {
@@ -17,6 +17,29 @@ export type Snapshot = {
 	/** Pre-migration recordings can be looked up but never regenerated. */
 	readonly archivedKey?: readonly unknown[];
 };
+
+const WAV = { type: 'audio/wav', limit: 18 * 1024 * 1024 };
+const JSON_BODY = { type: 'application/json', limit: 1024 * 1024 };
+
+const id = v.pipe(v.number(), v.integer());
+const CastSchema = v.object({
+	characters: v.array(
+		v.object({
+			id,
+			name: v.nullable(v.pipe(v.string(), v.maxLength(1000))),
+			lines: id
+		})
+	),
+	speakers: v.array(v.nullable(id))
+});
+
+function parseJson(bytes: Buffer): unknown {
+	try {
+		return JSON.parse(bytes.toString('utf8'));
+	} catch {
+		return undefined;
+	}
+}
 
 function invalid(): never {
 	throw new QwenError(502, 'Unexpected response from Qwen3-TTS. Check the service version.');
@@ -68,7 +91,7 @@ export class Qwen {
 		private readonly request: typeof fetch = fetch
 	) {}
 
-	async #call(path: string, signal: AbortSignal, body?: string) {
+	async #call(path: string, signal: AbortSignal, body?: string, wants = body ? WAV : JSON_BODY) {
 		try {
 			const response = await this.request(new URL(path, this.url), {
 				method: body ? 'POST' : 'GET',
@@ -84,6 +107,11 @@ export class Qwen {
 						409,
 						'This voice or model has changed. Restore the original voice or make the audiobook again.'
 					);
+				if (response.status === 501)
+					throw new QwenError(
+						422,
+						'Finding characters needs one more install. Run mise run setup-cast next to Qwen3-TTS, then try again.'
+					);
 				if (response.status === 503)
 					throw new QwenError(503, 'Qwen3-TTS is starting. Try again shortly.');
 				throw new QwenError(
@@ -92,11 +120,11 @@ export class Qwen {
 				);
 			}
 			const type = response.headers.get('content-type')?.split(';')[0];
-			if (type !== (body ? 'audio/wav' : 'application/json')) {
+			if (type !== wants.type) {
 				await response.body?.cancel();
 				invalid();
 			}
-			return await readBytes(response, body ? 18 * 1024 * 1024 : 1024 * 1024);
+			return await readBytes(response, wants.limit);
 		} catch (error) {
 			if (error instanceof QwenError) throw error;
 			throw new QwenError(
@@ -104,6 +132,23 @@ export class Qwen {
 				'Qwen3-TTS is not answering. Start the speech service and try again.'
 			);
 		}
+	}
+
+	/** Who says each quotation, given as offsets into the text. Takes about a minute for a novel. */
+	async cast(text: string, quotes: readonly (readonly [number, number])[], signal: AbortSignal) {
+		const bytes = await this.#call(
+			'/v1/cast',
+			AbortSignal.any([signal, AbortSignal.timeout(60 * 60_000)]),
+			JSON.stringify({ text, quotes }),
+			{ type: JSON_BODY.type, limit: 8 * 1024 * 1024 }
+		);
+		const answer = v.safeParse(CastSchema, parseJson(bytes));
+		if (!answer.success || answer.output.speakers.length !== quotes.length)
+			throw new QwenError(
+				502,
+				'The characters could not be found. The graphics card may be short of memory: close other programs that use it, or check the service log.'
+			);
+		return answer.output;
 	}
 
 	async voices(): Promise<QwenVoice[]> {
@@ -116,10 +161,20 @@ export class Qwen {
 	}
 
 	async snapshot(settings: VoiceSettings): Promise<Snapshot> {
-		const profile = (await this.voices()).find(({ id }) => id === settings.voice);
-		if (!profile)
-			throw new QwenError(422, 'This voice is unavailable. Choose a voice in Settings.');
-		return { engine: 'qwen3:' + profile.revision, model: profile.model };
+		return (await this.snapshots([settings.voice]))[settings.voice];
+	}
+
+	/** The engine and model of each voice, by voice id. Every one of them must be available. */
+	async snapshots(ids: readonly string[]): Promise<Record<string, Snapshot>> {
+		const voices = await this.voices();
+		return Object.fromEntries(
+			ids.map((id) => {
+				const profile = voices.find((voice) => voice.id === id);
+				if (!profile)
+					throw new QwenError(422, `The voice ${voiceName(id)} is unavailable. Choose another.`);
+				return [id, { engine: 'qwen3:' + profile.revision, model: profile.model }];
+			})
+		);
 	}
 
 	async generate(text: string, settings: VoiceSettings, snapshot: Snapshot, signal: AbortSignal) {

@@ -743,6 +743,69 @@ test('settings show Qwen3-TTS voices and save the voice', async ({ page }) => {
 	);
 });
 
+test('dialogue can have a voice of its own, with a warning', async ({ page }) => {
+	await openSettings(page);
+	await expect(page.getByLabel('One voice')).toBeChecked();
+	const second = page.getByRole('combobox', { name: 'Dialogue voice' });
+	await expect(second).toHaveCount(0);
+	await page.getByLabel('Narrator and dialogue').check();
+	await expect(page.getByText('Experimental').first()).toBeVisible();
+	await expect(page.getByText('Every character shares the dialogue voice.')).toBeVisible();
+	await expect(second).toHaveValue('');
+	await second.selectOption('clone:River');
+	const pending = page.waitForResponse('**/api/qwen/preview');
+	await page.getByRole('button', { name: 'Hear the dialogue voice' }).click();
+	expect((await pending).request().postDataJSON()).toMatchObject({
+		voice: 'clone:River',
+		instructions: ''
+	});
+	await page.getByRole('button', { name: 'Save voice' }).click();
+	await expect(page.getByText('Saved.')).toBeVisible();
+	await page.reload();
+	await expect(second).toHaveValue('clone:River');
+
+	await page.getByLabel('One voice').check();
+	await page.getByRole('button', { name: 'Save voice' }).click();
+	await expect(page.getByText('Saved.')).toBeVisible();
+});
+
+test('a full cast: find the characters, then give one a voice', async ({ page }) => {
+	const response = await page.request.post('/api/books/paste', {
+		data: { title: 'The Cast', text: '"Yes," she said.\n\n"No."\n\n"Well."' }
+	});
+	const { id } = (await response.json()) as { id: string };
+	await openSettings(page);
+	await page.getByLabel('Full cast').check();
+	await expect(page.getByText('It makes mistakes')).toBeVisible();
+	await page.getByRole('button', { name: 'Save voice' }).click();
+	await expect(page.getByText('Saved.')).toBeVisible();
+
+	await page.goto(`/book/${id}`);
+	const contents = await openContents(page);
+	await contents.list.getByRole('link', { name: 'Choose the cast' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Cast' })).toBeVisible();
+	await page.getByRole('button', { name: 'Find the characters' }).click();
+	const anna = page.getByRole('combobox', { name: 'Anna' });
+	await expect(anna).toHaveValue('');
+	await expect(page.getByRole('combobox', { name: 'Unnamed speaker' })).toBeVisible();
+	const saved = page.waitForResponse((answer) => answer.request().method() === 'PUT');
+	await anna.selectOption('clone:River');
+	expect((await saved).status()).toBe(204);
+	await page.reload();
+	await expect(anna).toHaveValue('clone:River');
+
+	const chapter = page.waitForResponse('**/api/speech*');
+	await page.getByRole('link', { name: 'Book' }).click();
+	await page.getByRole('button', { name: 'Play', exact: true }).first().click();
+	expect((await chapter).request().postDataJSON()).toMatchObject({ bookId: id, split: 'cast' });
+
+	await openSettings(page);
+	await page.getByLabel('One voice').check();
+	await page.getByRole('button', { name: 'Save voice' }).click();
+	await expect(page.getByText('Saved.')).toBeVisible();
+	await page.request.delete(`/api/books/${id}`);
+});
+
 test('switching Qwen models previews the unsaved voice and keeps saved settings', async ({
 	page
 }) => {

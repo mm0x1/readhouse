@@ -101,7 +101,10 @@
 				</p>
 			{:else}
 				<p class="note">
-					Audiobook made with {voiceName(status.voice)}{status.model &&
+					Audiobook made with {status.others.length > 1
+						? `${voiceName(status.voice)} and ${status.others.length} other voices`
+						: [status.voice, ...status.others].map(voiceName).join(' and ')}{status.model &&
+					!status.others.length &&
 					!status.voice.startsWith('trained:')
 						? `, ${status.model}`
 						: ''}, up to {status.passageChars}

@@ -20,11 +20,11 @@ import {
 	requestPersistence,
 	saveAudio
 } from '#lib/client/offline.js';
-import type { BookDetail, ChapterContent } from '#lib/library.js';
+import { passagesKey, type BookDetail, type ChapterContent } from '#lib/library.js';
 import type { StreamState } from '#lib/speech.js';
 import { readBuffer } from './buffer.js';
 import { NativeStream, requestPlayback, useNativeStream } from './stream.js';
-import { firstBlock, passageForBlock } from '#lib/text/passages.js';
+import { firstBlock, passageForBlock, type Split } from '#lib/text/passages.js';
 import { chapterPositions, nextInChapter, previousInChapter, type Position } from './position.js';
 
 export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
@@ -77,6 +77,9 @@ export class Player {
 	readonly book: BookDetail;
 	/** The passage length for this session; every chapter and request uses it. */
 	readonly passageChars: number;
+	readonly split?: Split;
+	/** What this device remembers the book's audio under. */
+	readonly passagesKey: string;
 	#audio: HTMLAudioElement | null = null;
 	#stream: NativeStream | null = null;
 	#streamUnavailable = false;
@@ -98,6 +101,8 @@ export class Player {
 	constructor(book: BookDetail, start: Position, chapter: ChapterContent) {
 		this.book = book;
 		this.passageChars = chapter.passageChars;
+		this.split = chapter.split;
+		this.passagesKey = passagesKey(chapter);
 		this.position = start;
 		this.chapter = chapter;
 		this.#chapters.set(chapter.position, Promise.resolve(chapter));
@@ -402,6 +407,7 @@ export class Player {
 						bookId: this.book.id,
 						...position,
 						chars: this.passageChars,
+						split: this.split,
 						...buffer,
 						offset,
 						seconds:
@@ -576,7 +582,7 @@ export class Player {
 	): Promise<string> {
 		try {
 			const { audio } = await api.speech(this.#request(position, priority), signal);
-			void rememberSpeech(this.book.id, position, this.passageChars, audio);
+			void rememberSpeech(this.book.id, position, this.passagesKey, audio);
 			return audio;
 		} catch (error) {
 			return this.#offlineAudio(position, error);
@@ -585,7 +591,7 @@ export class Player {
 
 	async #offlineAudio(position: Position, error: unknown): Promise<string> {
 		if (error instanceof TypeError || (error instanceof ApiError && error.status >= 502)) {
-			const saved = await recallSpeech(this.book.id, position, this.passageChars);
+			const saved = await recallSpeech(this.book.id, position, this.passagesKey);
 			if (saved) return saved;
 		}
 		throw error;
@@ -597,6 +603,7 @@ export class Player {
 			chapter: position.chapter,
 			passage: position.passage,
 			chars: this.passageChars,
+			split: this.split,
 			priority
 		};
 	}
@@ -616,11 +623,11 @@ export class Player {
 		onProgress(0, positions.length);
 		for (const [done, position] of positions.entries()) {
 			const { audio } = await api.speech(this.#request(position, 'soon'), signal);
-			await rememberSpeech(this.book.id, position, this.passageChars, audio);
+			await rememberSpeech(this.book.id, position, this.passagesKey, audio);
 			await saveAudio(audio, signal);
 			onProgress(done + 1, positions.length);
 		}
-		await markChapterSaved(this.book.id, index, this.passageChars);
+		await markChapterSaved(this.book.id, index, this.passagesKey);
 	}
 
 	async #after(position: Position): Promise<Position | null> {
@@ -646,7 +653,7 @@ export class Player {
 	#chapter(index: number): Promise<ChapterContent> {
 		let chapter = this.#chapters.get(index);
 		if (!chapter) {
-			chapter = api.chapter(this.book.id, index, this.passageChars);
+			chapter = api.chapter(this.book.id, index, this.passageChars, this.split);
 			chapter.catch(() => this.#chapters.delete(index));
 			this.#chapters.set(index, chapter);
 			// Keep memory bounded on long books: drop the oldest other chapter.

@@ -55,22 +55,22 @@ async function store(name: string, mode: IDBTransactionMode): Promise<IDBObjectS
 	return (await open()).transaction(name, mode).objectStore(name);
 }
 
-/** Passages depend on the passage length, so it is part of every key. */
-const speechKey = (bookId: string, p: Position, chars: number) =>
-	`${bookId}/${p.chapter}/${p.passage}@${chars}`;
+/** What a passage holds depends on how the book was cut (`passagesKey`), so every key has it. */
+const speechKey = (bookId: string, p: Position, passages: string) =>
+	`${bookId}/${p.chapter}/${p.passage}@${passages}`;
 const bookRange = (bookId: string) => IDBKeyRange.bound(`${bookId}/`, `${bookId}/\uffff`);
 
 /** Records which audio plays this passage. Best effort: failures are ignored. */
 export async function rememberSpeech(
 	bookId: string,
 	position: Position,
-	chars: number,
+	passages: string,
 	audio: string
 ) {
 	if (!offlineAvailable()) return;
 	try {
 		await promised(
-			(await store(SPEECH, 'readwrite')).put(audio, speechKey(bookId, position, chars))
+			(await store(SPEECH, 'readwrite')).put(audio, speechKey(bookId, position, passages))
 		);
 	} catch {
 		// Storage full or unavailable: offline playback just won't cover this passage.
@@ -80,12 +80,12 @@ export async function rememberSpeech(
 export async function recallSpeech(
 	bookId: string,
 	position: Position,
-	chars: number
+	passages: string
 ): Promise<string | null> {
 	if (!offlineAvailable()) return null;
 	try {
 		const audio = await promised(
-			(await store(SPEECH, 'readonly')).get(speechKey(bookId, position, chars))
+			(await store(SPEECH, 'readonly')).get(speechKey(bookId, position, passages))
 		);
 		return typeof audio === 'string' ? audio : null;
 	} catch {
@@ -100,24 +100,24 @@ export async function saveAudio(url: string, signal?: AbortSignal): Promise<void
 	await response.arrayBuffer();
 }
 
-/** A chapter is saved for one passage length; after a change it shows as not saved. */
+/** A chapter is saved for one way of cutting the book; after a change it shows as not saved. */
 export async function markChapterSaved(
 	bookId: string,
 	chapter: number,
-	chars: number
+	passages: string
 ): Promise<void> {
 	await promised(
-		(await store(SAVED, 'readwrite')).put(Date.now(), `${bookId}/${chapter}@${chars}`)
+		(await store(SAVED, 'readwrite')).put(Date.now(), `${bookId}/${chapter}@${passages}`)
 	);
 }
 
-export async function savedChapters(bookId: string, chars: number): Promise<Set<number>> {
+export async function savedChapters(bookId: string, passages: string): Promise<Set<number>> {
 	if (!offlineAvailable()) return new Set();
 	try {
 		const keys = await promised((await store(SAVED, 'readonly')).getAllKeys(bookRange(bookId)));
 		const saved = keys
-			.map((key) => /^[^/]+\/(\d+)@(\d+)$/.exec(String(key)))
-			.filter((match) => match !== null && Number(match[2]) === chars);
+			.map((key) => /^[^/]+\/(\d+)@(.+)$/.exec(String(key)))
+			.filter((match) => match !== null && match[2] === passages);
 		return new Set(saved.map((match) => Number(match![1])));
 	} catch {
 		return new Set();

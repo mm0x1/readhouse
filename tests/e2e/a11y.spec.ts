@@ -115,6 +115,24 @@ for (const theme of THEMES) {
 			await expectNoViolations(page);
 		});
 
+		test('Settings with more than one voice', async ({ page }) => {
+			await page.goto('/settings');
+			await page.getByLabel('Full cast').check();
+			await expect(page.getByRole('combobox', { name: 'Dialogue voice' })).toBeVisible();
+			await expectNoViolations(page);
+		});
+
+		test('Cast, before and after finding the characters', async ({ page }) => {
+			const id = await addBook(page, 'Pride and Prejudice', 'Jane Austen', PRIDE);
+			await page.goto(`/book/${id}/cast`);
+			const find = page.getByRole('button', { name: 'Find the characters' });
+			await expect(find).toBeVisible();
+			await expectNoViolations(page);
+			await find.click();
+			await expect(page.getByRole('combobox', { name: 'Anna' })).toBeEnabled();
+			await expectNoViolations(page);
+		});
+
 		test('library and device removal confirmations', async ({ page }) => {
 			const title = `Pride and Prejudice (${theme} edition)`;
 			await addBook(page, title, 'Jane Austen', PRIDE);
