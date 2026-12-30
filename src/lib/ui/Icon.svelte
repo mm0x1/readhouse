@@ -1,6 +1,8 @@
 <script lang="ts" module>
 	const PATHS = {
 		play: 'M8 5.5v13l11-6.5z',
+		stop: 'M6 6h12v12H6z',
+		star: 'M12 2.5l2.95 6 6.55.95-4.75 4.65 1.13 6.52L12 17.5l-5.88 3.12 1.13-6.52L2.5 9.45l6.55-.95z',
 		pause: 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z',
 		previous: 'M7 6v12M18 6l-8 6 8 6z',
 		next: 'M17 6v12M6 6l8 6-8 6z',
@@ -25,7 +27,7 @@
 
 <script lang="ts">
 	let { name }: { name: IconName } = $props();
-	const filled = $derived(name === 'play' || name === 'pause');
+	const filled = $derived(name === 'play' || name === 'pause' || name === 'stop');
 </script>
 
 <svg

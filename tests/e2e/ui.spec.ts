@@ -305,6 +305,44 @@ test.describe(() => {
 		await expect(problem).toBeHidden();
 	});
 
+	test('changing a line cancels the queue and a failed preview can be retried', async ({
+		page
+	}) => {
+		const path = '**/api/qwen/preview';
+		const pending = Promise.withResolvers<void>();
+		const requests: unknown[] = [];
+		await page.route(
+			path,
+			async (route) => {
+				requests.push(route.request().postDataJSON());
+				await pending.promise;
+				await route.fulfill({ status: 503, json: { message: 'Old request' } });
+			},
+			{ times: 2 }
+		);
+		await openSettings(page);
+		await page.getByRole('button', { name: 'Compare voices' }).click();
+		const sheet = page.getByRole('dialog', { name: 'Compare voices' });
+		await sheet.getByRole('button', { name: 'Play all' }).click();
+		await expect.poll(() => requests.length).toBe(1);
+		await expect(sheet.getByRole('status')).toContainText('Preparing River');
+		await sheet.getByRole('button', { name: 'Next voice' }).click();
+		await expect.poll(() => requests.length).toBe(2);
+		await expect(sheet.getByRole('status')).toContainText('Preparing Cedar');
+		await sheet.getByLabel('Test sentence').fill('A fresh sentence.');
+		pending.resolve();
+		const play = sheet.getByRole('button', { name: 'Play Cedar' });
+		await page.route(path, (route) => route.fulfill({ status: 503, json: { message: 'Busy' } }), {
+			times: 1
+		});
+		await play.click();
+		await expect(sheet.getByRole('status')).toContainText('Busy');
+		const response = page.waitForResponse(path);
+		await play.click();
+		expect((await response).ok()).toBe(true);
+		await expect(sheet.getByRole('status')).not.toContainText(/Busy|Old request/);
+	});
+
 	test('retrying the Qwen3-TTS check keeps unsaved voice edits', async ({ page }) => {
 		await page.route('**/api/status', (route) => route.fulfill({ status: 503 }), { times: 1 });
 		await openSettings(page);
@@ -769,6 +807,66 @@ test('dialogue can have a voice of its own, with a warning', async ({ page }) =>
 	await expect(page.getByText('Saved.')).toBeVisible();
 });
 
+test('compare added voices on the same line and keep favorites across pickers', async ({
+	page
+}) => {
+	await openSettings(page);
+	const voice = page.getByRole('combobox', { name: 'Voice', exact: true });
+	const before = await voice.inputValue();
+	const requests: unknown[] = [];
+	page.on('request', (request) => {
+		if (request.url().endsWith('/api/qwen/preview')) requests.push(request.postDataJSON());
+	});
+	const open = page.getByRole('button', { name: 'Compare voices' });
+	await open.click();
+	const sheet = page.getByRole('dialog', { name: 'Compare voices' });
+	const sentence = sheet.getByLabel('Test sentence');
+	const group = sheet.getByLabel('Voices to compare');
+	const all = sheet.getByRole('button', { name: 'Play all' });
+	await expect(group).toHaveValue('added');
+	await expect(sheet.getByRole('listitem')).toHaveCount(2);
+	await sentence.fill('  ');
+	await expect(all).toBeDisabled();
+	const text = 'I was certain I had seen that face before.';
+	await sentence.fill(text);
+	await all.click();
+	await expect.poll(() => requests.length).toBe(2);
+	await expect(all).toBeVisible();
+	expect(requests).toMatchObject([
+		{ text, settings: { voice: 'clone:River', instructions: '' } },
+		{ text, settings: { voice: 'trained:Cedar', instructions: '' } }
+	]);
+	const star = sheet.getByRole('button', { name: 'Favorite River' });
+	await star.click();
+	await expect(star).toHaveAttribute('aria-pressed', 'true');
+	await group.selectOption('favorites');
+	await expect(sheet.getByRole('listitem')).toHaveCount(1);
+	await sheet.getByRole('button', { name: 'Play River' }).click();
+	await expect(all).toBeVisible();
+	expect(requests).toHaveLength(2);
+	await group.selectOption('all');
+	await expect(sheet.getByRole('listitem')).toHaveCount(5);
+	await sentence.fill('Can you hear it?');
+	await sheet.getByRole('button', { name: 'Play River' }).click();
+	await expect.poll(() => requests.at(-1)).toMatchObject({ text: 'Can you hear it?' });
+	await sheet.getByRole('button', { name: 'Close' }).click();
+	await expect(voice).toHaveValue(before);
+	await page.reload();
+	await expect(voice.locator('optgroup[label="Favorites"] option')).toHaveText(/River/);
+	await expect(voice).toHaveValue(before);
+	await page.getByLabel('Narrator and dialogue').check();
+	await expect(page.locator('#dialogue-voice optgroup[label="Favorites"] option')).toHaveText(
+		/River/
+	);
+	await voice.selectOption('clone:River');
+	await open.click();
+	await star.click();
+	await expect(star).toHaveAttribute('aria-pressed', 'false');
+	await sheet.getByRole('button', { name: 'Close' }).click();
+	await expect(voice).toHaveValue('clone:River');
+	await expect(voice.locator('optgroup[label="Favorites"]')).toHaveCount(0);
+});
+
 test('a full cast: find the characters, then give one a voice', async ({ page }) => {
 	const response = await page.request.post('/api/books/paste', {
 		data: { title: 'The Cast', text: '"Yes," she said.\n\n"No."\n\n"Well."' }
@@ -792,6 +890,10 @@ test('a full cast: find the characters, then give one a voice', async ({ page })
 	await anna.selectOption('clone:River');
 	expect((await saved).status()).toBe(204);
 	await page.reload();
+	await expect(anna).toHaveValue('clone:River');
+	await page.getByRole('button', { name: 'Compare voices' }).click();
+	await expect(page.getByLabel('Test sentence')).toBeVisible();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(anna).toHaveValue('clone:River');
 
 	const chapter = page.waitForResponse('**/api/speech*');

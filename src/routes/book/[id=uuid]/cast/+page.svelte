@@ -11,6 +11,7 @@
 	import Spinner from '#lib/ui/Spinner.svelte';
 	import { toasts } from '#lib/ui/toasts.svelte.js';
 	import VoiceOptions from '#lib/reader/VoiceOptions.svelte';
+	import CompareVoices from '#lib/reader/CompareVoices.svelte';
 	import type { PageProps } from './$types';
 
 	/** A voice for each character of one book. */
@@ -19,6 +20,7 @@
 	// svelte-ignore state_referenced_locally
 	let cast = $state.raw<CastStatus>(data.cast);
 	let voices = $state.raw<readonly QwenVoice[]>([]);
+	let favorites = $state.raw<readonly string[]>([]);
 	let problem = $state<string | null>(null);
 	const POLL_MS = 2000;
 
@@ -29,7 +31,8 @@
 	onMount(() => {
 		api
 			.status()
-			.then(({ qwen }) => {
+			.then(({ qwen, favorites: saved }) => {
+				favorites = saved;
 				voices = qwen.voices;
 				problem = qwen.error;
 			})
@@ -101,6 +104,9 @@
 			</p>
 		{/if}
 		{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+		{#if voices.length}
+			<CompareVoices {voices} settings={data.voice} bind:favorites />
+		{/if}
 		{#each cast.characters as character (character.id)}
 			<Select
 				id={`character-${character.id}`}
@@ -110,7 +116,7 @@
 				bind:value={() => character.voice ?? '', (value) => void choose(character, value)}
 			>
 				<option value="">Dialogue voice</option>
-				<VoiceOptions {voices} chosen={character.voice} />
+				<VoiceOptions {voices} {favorites} chosen={character.voice} />
 			</Select>
 		{/each}
 	{:else}

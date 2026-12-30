@@ -3,12 +3,22 @@
 	import type { QwenVoice } from '#lib/status.js';
 
 	/** The options of a voice Select, grouped by kind. A chosen voice that is gone stays listed. */
-	let { voices, chosen }: { voices: readonly QwenVoice[]; chosen: string | null } = $props();
+	let {
+		voices,
+		favorites,
+		chosen
+	}: {
+		readonly voices: readonly QwenVoice[];
+		readonly favorites: readonly string[];
+		readonly chosen: string | null;
+	} = $props();
 
+	const others = $derived(voices.filter(({ id }) => !favorites.includes(id)));
 	const groups = $derived([
-		{ label: 'Built-in voices', choices: voices.filter((entry) => entry.model === 'CustomVoice') },
-		{ label: 'Trained voices', choices: voices.filter((entry) => entry.id.startsWith('trained:')) },
-		{ label: 'Cloned voices', choices: voices.filter((entry) => entry.model === 'Base') }
+		{ label: 'Favorites', choices: voices.filter(({ id }) => favorites.includes(id)) },
+		{ label: 'Built-in voices', choices: others.filter((entry) => entry.model === 'CustomVoice') },
+		{ label: 'Trained voices', choices: others.filter((entry) => entry.id.startsWith('trained:')) },
+		{ label: 'Cloned voices', choices: others.filter((entry) => entry.model === 'Base') }
 	]);
 </script>
 
@@ -19,7 +29,9 @@
 	{#if group.choices.length}
 		<optgroup label={group.label}>
 			{#each group.choices as option (option.id)}
-				<option value={option.id}>{voiceName(option.id)}</option>
+				<option value={option.id}
+					>{favorites.includes(option.id) ? '★ ' : ''}{voiceName(option.id)}</option
+				>
 			{/each}
 		</optgroup>
 	{/if}

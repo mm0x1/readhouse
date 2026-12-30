@@ -30,6 +30,8 @@
 	import Spinner from '#lib/ui/Spinner.svelte';
 	import { toasts } from '#lib/ui/toasts.svelte.js';
 	import VoiceOptions from '#lib/reader/VoiceOptions.svelte';
+	import CompareVoices from '#lib/reader/CompareVoices.svelte';
+	import { VoicePreview } from '#lib/reader/voice-preview.svelte.js';
 	import ReadingPreferences from './ReadingPreferences.svelte';
 	import type { PageProps } from './$types';
 
@@ -39,6 +41,7 @@
 	// svelte-ignore state_referenced_locally
 	const voice = $state<VoiceSettings>({ ...data.voice });
 	let status = $state<ServerStatus | null>(null);
+	let favorites = $state.raw<readonly string[]>([]);
 	let statusError = $state(false);
 	let saving = $state(false);
 	let lastSave = $state<VoiceSettings | null>(null);
@@ -74,50 +77,13 @@
 	const dialogueMissing = $derived(
 		!!status && !!voice.dialogueVoice && !isVoice(voice.dialogueVoice)
 	);
-	let previewing = $state<string | null>(null);
-	let stopPreview = () => {};
+	const preview = new VoicePreview((message) => toasts.show(message, { problem: true }));
+	const previewing = $derived(preview.loading ? preview.current?.id : null);
 
 	function chooseVoice(id: string) {
-		stopPreview();
+		preview.stop();
 		voice.voice = id;
 		if (!acceptsDirections(id)) voice.instructions = '';
-	}
-
-	async function preview(id: VoiceSettings['voice']) {
-		stopPreview();
-		const controller = new AbortController();
-		// Start within the tap so iOS also permits the generated audio to play.
-		const audio = new Audio('/silence.wav');
-		let url: string | undefined;
-		stopPreview = () => {
-			controller.abort();
-			audio.pause();
-			if (url) URL.revokeObjectURL(url);
-			previewing = null;
-		};
-		previewing = id;
-		session.player?.pause();
-		audio.play().catch(() => undefined);
-		try {
-			const blob = await api.previewVoice(
-				// Directions are written for the narrator.
-				{ ...voice, voice: id, instructions: id === voice.voice ? voice.instructions : '' },
-				controller.signal
-			);
-			if (controller.signal.aborted) return;
-			url = URL.createObjectURL(blob);
-			audio.src = url;
-			audio.addEventListener('ended', stopPreview, { once: true });
-			audio.addEventListener('error', stopPreview, { once: true });
-			await audio.play();
-		} catch (error) {
-			if (controller.signal.aborted) return;
-			stopPreview();
-			const reason = error instanceof Error ? ' ' + error.message : '';
-			toasts.show('The voice couldn\u2019t be previewed.' + reason, { problem: true });
-		} finally {
-			if (!controller.signal.aborted) previewing = null;
-		}
 	}
 
 	onMount(() => {
@@ -128,7 +94,7 @@
 		void checkStatus(controller.signal);
 		return () => {
 			controller.abort();
-			stopPreview();
+			preview.stop();
 		};
 	});
 
@@ -137,6 +103,7 @@
 		statusError = false;
 		try {
 			status = await api.status(signal);
+			favorites = status.favorites;
 		} catch {
 			statusError = true;
 		}
@@ -207,7 +174,7 @@
 				bind:value={() => voice.voice, chooseVoice}
 				disabled={!voices.length}
 			>
-				<VoiceOptions {voices} chosen={voice.voice} />
+				<VoiceOptions {voices} {favorites} chosen={voice.voice} />
 			</Select>
 			{#if profile}{@render hear(profile.id, 'Hear this voice')}{/if}
 		</div>
@@ -222,6 +189,9 @@
 					Selected automatically for built-in voices.
 				{/if}
 			</p>
+		{/if}
+		{#if voices.length}
+			<CompareVoices {voices} settings={voice} bind:favorites onopen={() => preview.stop()} />
 		{/if}
 		{#if acceptsDirections(voice.voice)}
 			<TextField
@@ -274,7 +244,7 @@
 					disabled={!voices.length}
 				>
 					<option value="">Same as the narrator</option>
-					<VoiceOptions {voices} chosen={voice.dialogueVoice} />
+					<VoiceOptions {voices} {favorites} chosen={voice.dialogueVoice} />
 				</Select>
 				{#if isVoice(voice.dialogueVoice)}
 					{@render hear(voice.dialogueVoice, 'Hear the dialogue voice')}
@@ -466,7 +436,7 @@
 			variant="outline"
 			onclick={async () => {
 				try {
-					stopPreview();
+					preview.stop();
 					await api.stopSpeech();
 					toasts.show('Qwen3-TTS stopped preparing audio.');
 				} catch (error) {
@@ -486,7 +456,7 @@
 		aria-label={action}
 		title={action}
 		disabled={previewing !== null}
-		onclick={() => preview(id)}
+		onclick={() => preview.play([id], voice)}
 	>
 		{#if previewing === id}<Spinner />{/if}
 		<span>{action}</span>

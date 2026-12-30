@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { HTMLButtonAttributes } from 'svelte/elements';
+	import Icon, { type IconName } from './Icon.svelte';
 
 	/**
 	 * A row in a list you pick from, set like a book's table of contents: the name, a dotted
@@ -8,16 +9,19 @@
 	let {
 		title,
 		meta,
+		icon,
 		current = false,
 		...rest
 	}: HTMLButtonAttributes & {
 		title: string;
 		meta?: string;
+		readonly icon?: IconName;
 		current?: boolean;
 	} = $props();
 </script>
 
 <button type="button" class="row" aria-current={current ? 'true' : undefined} {...rest}>
+	{#if icon && !current}<span class="icon"><Icon name={icon} /></span>{/if}
 	<span class="title">{title}</span>
 	{#if meta}
 		<span class="leader" aria-hidden="true"></span>
@@ -50,6 +54,15 @@
 	.title {
 		min-width: 0;
 		overflow-wrap: anywhere;
+	}
+
+	.icon {
+		position: absolute;
+		inset-inline-start: 0;
+		align-self: center;
+		display: flex;
+		font-size: var(--text-s);
+		color: var(--color-accent);
 	}
 
 	.leader {

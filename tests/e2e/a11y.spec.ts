@@ -122,6 +122,13 @@ for (const theme of THEMES) {
 			await expectNoViolations(page);
 		});
 
+		test('Compare voices', async ({ page }) => {
+			await page.goto('/settings');
+			await page.getByRole('button', { name: 'Compare voices' }).click();
+			await expect(page.getByLabel('Test sentence')).toBeVisible();
+			await expectNoViolations(page);
+		});
+
 		test('Cast, before and after finding the characters', async ({ page }) => {
 			const id = await addBook(page, 'Pride and Prejudice', 'Jane Austen', PRIDE);
 			await page.goto(`/book/${id}/cast`);

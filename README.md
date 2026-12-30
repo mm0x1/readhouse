@@ -131,6 +131,19 @@ names and troubleshooting.
 
 ![Voice settings with the Ryan preset and a sample reading direction](docs/screenshots/desktop-voice.png)
 
+### Compare voices for a story
+
+Open **Settings → Voice → Compare voices**, or use **Compare voices** on a book’s
+Cast page. Enter a line from the story (up to 300 characters). Tap a name to hear
+one voice or **Play all** to listen in order. **Added voices** includes your cloned
+and trained voices. **All voices** also includes the built-in speakers.
+
+Tap a star to save a favorite across devices. Choose **Favorites** to hear just
+your shortlist. Favorites also appear first in the narrator, dialogue and cast
+pickers. To change the narrator, choose a voice in Settings and select **Save voice**.
+Listening and starring leave your current narrator alone. The panel keeps samples
+in memory for replay until you edit the sentence or close it.
+
 ### More than one voice
 
 **Settings → Voice → Who reads** has two experimental modes besides the usual single voice:

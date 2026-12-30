@@ -8,6 +8,7 @@
 		id,
 		label,
 		hint,
+		hideLabel = false,
 		value = $bindable(),
 		children,
 		...rest
@@ -15,11 +16,12 @@
 		id: string;
 		label: string;
 		hint?: string;
+		readonly hideLabel?: boolean;
 		children: Snippet;
 	} = $props();
 </script>
 
-<Field {id} {label} {hint}>
+<Field {id} {label} {hint} {hideLabel}>
 	<span class="box">
 		<select {id} bind:value aria-describedby={hint ? `${id}-hint` : undefined} {...rest}>
 			{@render children()}
