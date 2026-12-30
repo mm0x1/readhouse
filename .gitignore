@@ -9,6 +9,13 @@ node_modules
 .DS_Store
 Thumbs.db
 
+# Editors (.vscode is shared)
+.idea/
+*.swp
+*~
+*.orig
+*.rej
+
 # Env
 .env
 .env.*
@@ -31,6 +38,20 @@ vite.config.ts.timestamp-*
 *.db-wal
 *.db-shm
 secret.key
+# Copies of it made as backups
+/data-*/
+/data.*/
+/data_*/
+/data */
+/backup*/
+*.db.*
+
+# Certificates, private keys and logs
+*.key
+*.pem
+*.crt
+*.log
+nohup.out
 
 # Local speech installations, model weights and reference recordings
 .venv/
@@ -38,12 +59,19 @@ secret.key
 /voices/
 /qwen/models/
 /qwen/voices/
+/recordings/
+/trained/
+/cast/
+/qwen/cast/
+booknlp_models/
+*.model
+*.partial
 /.cache/huggingface/
 *.safetensors
 *.ckpt
 *.gguf
 *.onnx
-pytorch_model*.bin
+*.bin
 *.pt
 *.pth
 *.wav
@@ -54,11 +82,23 @@ pytorch_model*.bin
 !*.aac/
 *.flac
 *.mp3
+*.ogg
+*.opus
+*.aif
+*.aiff
 
 # Personal imports and repository backups
 /*.html
-/*.epub
+/*.txt
+*.epub
+*.mobi
+*.azw3
+*.pdf
 /*.zip
+/*.tar
+/*.tar.*
+/*.tgz
+/*.7z
 *.bundle
 
 # Local tooling
