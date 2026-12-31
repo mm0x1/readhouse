@@ -2,7 +2,7 @@
 
 import * as v from 'valibot';
 import { buildPassages, type SpeakerAt, type Split } from '#lib/text/passages.js';
-import { countWords, type Block, type BookSource, type ParsedBook } from '#lib/book.js';
+import { countWords, isSpoken, type Block, type BookSource, type ParsedBook } from '#lib/book.js';
 import type {
 	BookSummary,
 	BookDetail,
@@ -17,6 +17,8 @@ const BlocksSchema = v.array(
 	v.variant('type', [
 		v.object({ type: v.literal('text'), text: v.string() }),
 		v.object({ type: v.literal('heading'), text: v.string() }),
+		v.object({ type: v.literal('summary'), text: v.string() }),
+		v.object({ type: v.literal('notes'), text: v.string() }),
 		v.object({ type: v.literal('break') })
 	])
 );
@@ -241,7 +243,7 @@ export class Library {
 					chapterWords[position]
 				);
 				chapter.blocks.forEach((block, index) => {
-					if (block.type !== 'break') insertSearch.run(block.text, id, position, index);
+					if (isSpoken(block)) insertSearch.run(block.text, id, position, index);
 				});
 			});
 			if (book.cover) {

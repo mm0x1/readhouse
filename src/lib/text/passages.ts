@@ -10,7 +10,7 @@
  * chapter, so the reader never has to agree with the server's sentence splitting.
  */
 
-import type { Block } from '#lib/book.js';
+import { isSpoken, type Block } from '#lib/book.js';
 import { collapseWhitespace } from './normalize';
 import { quoteRuns } from './quotes';
 
@@ -128,7 +128,7 @@ function units(
 ): (Unit | 'break')[] {
 	const out: (Unit | 'break')[] = [];
 	blocks.forEach((block, index) => {
-		if (block.type === 'break') {
+		if (!isSpoken(block)) {
 			out.push('break');
 			return;
 		}
@@ -214,7 +214,7 @@ export function passageText(blocks: readonly Block[], passage: Passage): string 
 	return passage.pieces
 		.map(({ block, start, end }) => {
 			const item = blocks[block];
-			return item && item.type !== 'break' ? collapseWhitespace(item.text.slice(start, end)) : '';
+			return item && isSpoken(item) ? collapseWhitespace(item.text.slice(start, end)) : '';
 		})
 		.filter(Boolean)
 		.join(' ')

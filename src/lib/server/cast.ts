@@ -5,6 +5,7 @@
  */
 
 import * as v from 'valibot';
+import { isSpoken } from '#lib/book.js';
 import type { CastStatus, Character } from '#lib/library.js';
 import { VoiceId } from '#lib/settings.js';
 import { quoteRuns } from '#lib/text/quotes.js';
@@ -113,7 +114,7 @@ export class Casting {
 		const quotes: { chapter: number; block: number; start: number; at: [number, number] }[] = [];
 		for (let chapter = 0; chapter < book.chapterCount; chapter++) {
 			this.library.blocks(bookId, chapter)?.forEach((block, index) => {
-				if (block.type === 'break') return;
+				if (!isSpoken(block)) return;
 				if (block.type === 'text') {
 					for (const { start, end, quote } of quoteRuns(block.text)) {
 						if (!quote) continue;

@@ -1145,6 +1145,45 @@ test('Add a book keeps the draft and puts a failed upload beside the file picker
 	await expect(submit).toBeEnabled();
 });
 
+test('an AO3 paste suggests an editable title and keeps the notes around the story', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Add a book' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Add a book' });
+	const text = sheet.getByPlaceholder('Paste here');
+	const title = sheet.getByPlaceholder('Title (optional)');
+	const work = 'Archive of Our Own\nWork Header\nAfter Rain\nSky\nSummary:\nA walk.\n';
+	const story = 'Chapter 1\nChapter Text\nThe clouds parted.\nActions';
+	await text.fill(work + story);
+	await expect(title).toHaveValue('After Rain');
+	await text.fill('Ordinary text.');
+	await expect(title).toHaveValue('');
+	await text.fill(work + 'Notes:\nFor Jo.\n' + story);
+	await title.fill('My collection');
+	await text.fill(
+		work + 'Notes:\nFor Jo.\n' + story.replace('Actions', 'Notes:\nThank you!\nActions')
+	);
+	await expect(title).toHaveValue('My collection');
+	await expect(sheet.getByText('3 words')).toBeVisible();
+	await sheet.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.locator('.book-title')).toHaveText('My collection');
+	await expect(page.locator('h1')).toHaveText('Chapter 1');
+	const article = page.locator('article.page');
+	await expect(article.locator('h2')).toHaveText([
+		'Summary',
+		'Author\u2019s notes',
+		'Author\u2019s notes'
+	]);
+	await expect(article.locator('p')).toHaveText([
+		'A walk.',
+		'For Jo.',
+		'The clouds parted.',
+		'Thank you!'
+	]);
+	await expect(article.locator('[aria-current]')).toHaveText('The clouds parted.');
+});
+
 test('a file or link shared from another app arrives in the library', async ({
 	page
 }, testInfo) => {

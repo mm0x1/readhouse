@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { countWords } from '#lib/book.js';
 	import { ApiError, api } from '#lib/client/api.js';
+	import { extractAo3 } from '#lib/text/ao3.js';
 	import Button from '#lib/ui/Button.svelte';
 	import FilePicker from '#lib/ui/FilePicker.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -16,8 +17,13 @@
 	let busy = $state<Source | null>(null);
 	let problem = $state<{ readonly source: Source; readonly message: string } | null>(null);
 	let pasted = $state('');
-	let pastedTitle = $state('');
-	const words = $derived(countWords([{ type: 'text', text: pasted }]));
+	let titleOverride = $state<string | null>(null);
+	const ao3 = $derived(extractAo3(pasted));
+	const words = $derived(
+		ao3
+			? ao3.chapters.reduce((total, chapter) => total + countWords(chapter.sections), 0)
+			: countWords([{ type: 'text', text: pasted }])
+	);
 
 	/** A file shared from another app, waiting for the reader to confirm it. */
 	let sharedFile = $state<File | null>(null);
@@ -38,7 +44,8 @@
 		try {
 			const { id } = await work();
 			open = false;
-			pasted = pastedTitle = '';
+			pasted = '';
+			titleOverride = null;
 			await goto(resolve('/book/[id=uuid]', { id }));
 		} catch (error) {
 			problem = {
@@ -66,7 +73,7 @@
 	export function offerText(text: string, title: string) {
 		problem = null;
 		pasted = text;
-		pastedTitle = title;
+		titleOverride = title || null;
 	}
 
 	/** A link was shared: Readhouse never fetches web pages, so say what works instead. */
@@ -131,7 +138,7 @@
 		oninput={() => (problem = null)}
 		onsubmit={(event) => {
 			event.preventDefault();
-			if (words) void add('text', () => api.paste(pasted, pastedTitle.trim() || null));
+			if (words) void add('text', () => api.paste(pasted, titleOverride?.trim() || null));
 		}}
 	>
 		<div class="heading">
@@ -145,7 +152,7 @@
 				label="Title (optional)"
 				hideLabel
 				placeholder="Title (optional)"
-				bind:value={pastedTitle}
+				bind:value={() => titleOverride ?? ao3?.title ?? '', (value) => (titleOverride = value)}
 				readonly={!!busy}
 			/>
 			<TextField

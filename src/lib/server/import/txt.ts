@@ -1,10 +1,11 @@
 /** Plain text import: encoding detection, Project Gutenberg cleanup, chapters. */
 
-import type { ParsedBook } from '#lib/book.js';
+import { isSpoken, type Block, type ParsedBook, type ParsedChapter } from '#lib/book.js';
 import { extractAo3 } from '#lib/text/ao3.js';
 import { splitChapters } from '#lib/text/chapters.js';
 import { storyStart } from '#lib/text/front-matter.js';
 import { collapseWhitespace } from '#lib/text/normalize.js';
+import { textToBlocks } from '#lib/text/paragraphs.js';
 import { ImportError } from './errors';
 
 /** Decodes text, honouring a BOM, preferring UTF-8 and falling back to Windows-1252. */
@@ -51,12 +52,11 @@ function titleFromFilename(filename: string): string {
 }
 
 function build(
-	text: string,
+	chapters: ParsedChapter[],
 	title: string,
 	author: string | null,
 	source: 'txt' | 'paste'
 ): ParsedBook {
-	const chapters = splitChapters(text, title);
 	if (chapters.length === 0) throw new ImportError('There is no text to read in this file.');
 	return {
 		title,
@@ -83,17 +83,29 @@ export function stripUnderscoreEmphasis(text: string): string {
 export function parseTxt(bytes: Uint8Array, filename: string): ParsedBook {
 	const cleaned = stripGutenberg(decodeText(bytes));
 	const title = cleaned.title ?? titleFromFilename(filename);
-	return build(stripUnderscoreEmphasis(cleaned.text), title, cleaned.author, 'txt');
+	const chapters = splitChapters(stripUnderscoreEmphasis(cleaned.text), title);
+	return build(chapters, title, cleaned.author, 'txt');
 }
 
-/** Pasted text. A copied AO3 page is recognised and reduced to the story. */
+function firstLineTitle(body: string): string {
+	const firstLine = collapseWhitespace(body.split('\n').find((l) => l.trim()) ?? '');
+	if (!firstLine) return 'Pasted text';
+	return firstLine.length <= 80 ? firstLine : firstLine.slice(0, 60) + '\u2026';
+}
+
+/** AO3 supplies chapter boundaries. Only ordinary pastes need to infer them from the prose. */
 export function parsePaste(text: string, title: string | null): ParsedBook {
 	const ao3 = extractAo3(text);
-	const body = ao3?.text ?? text;
-	const firstLine = collapseWhitespace(body.split('\n').find((l) => l.trim()) ?? '');
-	const name =
-		title?.trim() ||
-		ao3?.title ||
-		(firstLine.length <= 80 ? firstLine : firstLine.slice(0, 60) + '\u2026');
-	return build(body, name || 'Pasted text', null, 'paste');
+	const name = title?.trim() || ao3?.title || firstLineTitle(ao3?.text ?? text);
+	if (!ao3) return build(splitChapters(text, name), name, null, 'paste');
+
+	const chapters = ao3.chapters
+		.map((chapter) => ({
+			title: chapter.title ?? name,
+			blocks: chapter.sections.flatMap<Block>((section) =>
+				section.type === 'text' ? textToBlocks(section.text) : [section]
+			)
+		}))
+		.filter((chapter) => chapter.blocks.some(isSpoken));
+	return build(chapters, name, ao3.author, 'paste');
 }

@@ -421,6 +421,11 @@
 			{#each chapter.blocks as block, index (index)}
 				{#if block.type === 'break'}
 					<hr />
+				{:else if block.type === 'summary' || block.type === 'notes'}
+					<section>
+						<h2>{block.type === 'summary' ? 'Summary' : 'Author’s notes'}</h2>
+						<p>{block.text}</p>
+					</section>
 				{:else if block.type === 'heading'}
 					<h2
 						id={`block-${index}`}
@@ -817,9 +822,25 @@
 	.page p,
 	.page h2 {
 		margin: 0 0 var(--space-3);
-		cursor: pointer;
 		content-visibility: auto;
 		contain-intrinsic-block-size: auto 6lh;
+	}
+
+	.page [data-block] {
+		cursor: pointer;
+	}
+
+	.page section {
+		color: var(--color-ink-muted);
+	}
+
+	.page section:has(+ [data-block]) {
+		border-bottom: var(--border-thin) solid var(--color-rule-soft);
+		margin-bottom: var(--space-5);
+	}
+
+	.page [data-block] + section {
+		border-top: var(--border-thin) solid var(--color-rule-soft);
 	}
 
 	.page p {

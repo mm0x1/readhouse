@@ -6,12 +6,16 @@
  */
 
 export type Block =
-	{ type: 'text'; text: string } | { type: 'heading'; text: string } | { type: 'break' };
+	| { type: 'text'; text: string }
+	| { type: 'heading'; text: string }
+	| { type: 'break' }
+	| { readonly type: 'summary' | 'notes'; readonly text: string };
 
-/** Blocks that are read aloud. Scene breaks are shown but not spoken. */
-export type SpokenBlock = Exclude<Block, { type: 'break' }>;
+/** Scene breaks, summaries and author notes stay on the page during playback. */
+export type SpokenBlock = Extract<Block, { type: 'text' | 'heading' }>;
 
-export const isSpoken = (block: Block): block is SpokenBlock => block.type !== 'break';
+export const isSpoken = (block: Block): block is SpokenBlock =>
+	block.type === 'text' || block.type === 'heading';
 
 export const BOOK_SOURCES = ['epub', 'txt', 'paste'] as const;
 export type BookSource = (typeof BOOK_SOURCES)[number];
@@ -38,7 +42,7 @@ export interface ParsedBook {
 export function countWords(blocks: readonly Block[]): number {
 	let words = 0;
 	for (const block of blocks) {
-		if (block.type === 'break') continue;
+		if (!isSpoken(block)) continue;
 		const matches = block.text.match(/\S+/g);
 		if (matches) words += matches.length;
 	}

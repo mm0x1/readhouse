@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
+import { buildPassages, passageText } from '#lib/text/passages.js';
 import { htmlToBlocks } from './html';
 import { parseEpub, resolvePath } from './epub';
 import { readZip, ZipLimitError } from './zip';
@@ -388,6 +389,102 @@ describe('text import', () => {
 	it('names pasted text sensibly', () => {
 		expect(parsePaste('A short first line.\n\nMore.', null).title).toBe('A short first line.');
 		expect(parsePaste('Body.', 'Given').title).toBe('Given');
+	});
+});
+
+describe('AO3 paste', () => {
+	const header =
+		'Archive of Our OwnArchive of Our Own\nActions\nWork Header\nStats:\n    Hits:\n        75,687\n\nThe Glass House\nRainmaker';
+
+	it('keeps the work summary and both sets of notes around the spoken story', () => {
+		const page = [
+			header,
+			'Summary:',
+			'    Two friends.',
+			'',
+			'    One umbrella.',
+			'Notes:',
+			'    For a friend.',
+			'Chapter 1',
+			'Notes:',
+			'(See the end of the chapter for notes.)',
+			'Chapter Text',
+			'The rain began.',
+			'Notes:',
+			'    Translations:',
+			'    \u039D\u03B5\u03C1\u03CC = water',
+			'Actions',
+			'Kudos',
+			'Someone left kudos.'
+		].join('\r\n');
+		const book = parsePaste(page, null);
+		expect(book.title).toBe('The Glass House');
+		expect(book.author).toBe('Rainmaker');
+		expect(book.chapters).toEqual([
+			{
+				title: 'Chapter 1',
+				blocks: [
+					{ type: 'summary', text: 'Two friends.\n\nOne umbrella.' },
+					{ type: 'notes', text: 'For a friend.' },
+					{ type: 'text', text: 'The rain began.' },
+					{ type: 'notes', text: 'Translations:\n\u039D\u03B5\u03C1\u03CC = water' }
+				]
+			}
+		]);
+		const { blocks } = book.chapters[0];
+		expect(buildPassages(blocks).map((p) => passageText(blocks, p))).toEqual(['The rain began.']);
+	});
+
+	it.each([
+		['Summary:', 'A rainy day.', 'summary'],
+		['Notes:', 'For a friend.', 'notes']
+	])('keeps %s on its own and honours a typed title', (label, text, type) => {
+		const page = [header, label, text, 'Work Text:', 'Rain fell.', 'Actions'].join('\n');
+		const book = parsePaste(page, 'My copy');
+		expect(book.title).toBe('My copy');
+		expect(book.chapters[0].blocks).toEqual([
+			{ type, text },
+			{ type: 'text', text: 'Rain fell.' }
+		]);
+	});
+
+	it('retains the title without a summary or notes and keeps notes with their chapter', () => {
+		const page = [
+			header,
+			'Chapter 1',
+			'Chapter Text',
+			'One.',
+			'Chapter 2: Rain',
+			'Notes:',
+			'Almost done.',
+			'Chapter Text',
+			'Two.',
+			'Comments'
+		].join('\n');
+		const book = parsePaste(page, null);
+		expect(book.title).toBe('The Glass House');
+		expect(book.chapters).toEqual([
+			{ title: 'Chapter 1', blocks: [{ type: 'text', text: 'One.' }] },
+			{
+				title: 'Chapter 2: Rain',
+				blocks: [
+					{ type: 'notes', text: 'Almost done.' },
+					{ type: 'text', text: 'Two.' }
+				]
+			}
+		]);
+	});
+
+	it('falls back to a chapter title on a partial copy and preserves references inside notes', () => {
+		const page =
+			'Archive of Our Own\nWork Header\nRating:\nGeneral Audiences\nSummary:\nA walk.\nChapter 2\nChapter Text\nRain.\nNotes:\nChapter 1\nis where they met.';
+		const book = parsePaste(page, null);
+		expect(book.title).toBe('Chapter 2');
+		expect(book.author).toBeNull();
+		expect(book.chapters[0].blocks.at(-1)).toEqual({
+			type: 'notes',
+			text: 'Chapter 1\nis where they met.'
+		});
 	});
 });
 
