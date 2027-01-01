@@ -10,8 +10,8 @@ The upstream Gradio demo and generic OpenAI speech endpoints use other contracts
 
 ## GET /v1/voices
 
-The catalog is available once the service has loaded. The following abbreviated example shows
-one preset. Every returned ID is unique.
+The catalog lists every installed voice as soon as the service has started. Listing a voice does
+not load its model. The following abbreviated example shows one preset. Every returned ID is unique.
 
 ```json
 {
@@ -28,8 +28,8 @@ one preset. Every returned ID is unique.
 
 - [CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) exposes the nine
   built-in speakers. Its revision is the pinned model commit.
-- [Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) loads when the voices directory
-  contains a WAV. Each pair of files becomes one reusable prompt with an ID such as
+- [Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) reads the recordings in the
+  voices directory. Each pair of files becomes one reusable prompt with an ID such as
   `clone:River`. The revision covers the model commit, audio samples, sample rate and
   transcript. The catalog omits audio, transcripts and filesystem paths.
 - A [trained checkpoint](setup.md#trained-voices) has a voice ID such as
@@ -42,7 +42,8 @@ one preset. Every returned ID is unique.
 ## POST /v1/speech
 
 Send JSON with every field below. Copy the model and revision for the selected voice from the
-catalog. A changed or missing voice returns HTTP 409 before synthesis.
+catalog. A changed or missing voice returns HTTP 409 before synthesis. So does a trained voice
+whose files were replaced after the service started, until the next restart.
 
 ```json
 {
@@ -64,6 +65,9 @@ catalog. A changed or missing voice returns HTTP 409 before synthesis.
   and repetition penalty from 1 to 2. Invalid inputs return HTTP 422.
 - Success is a single `audio/wav` body with a 44-byte RIFF header and mono signed 16-bit PCM
   at 24 kHz. The service produces up to 360 seconds per response. It writes no audio to disk.
+- A model loads with the first request for one of its voices. It is unloaded after ten minutes
+  without one, or sooner when another model needs the memory. If a passage still does not fit
+  with the GPU to itself, the service returns HTTP 507.
 - The service serializes GPU work. Closing a request interrupts decoding at a talker step.
   Readhouse shares active generations and prioritizes current playback over lookahead and
   audiobook preparation. Its Stop action aborts active passage generation and drops the queue.

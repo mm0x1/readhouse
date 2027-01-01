@@ -129,8 +129,14 @@ Restart the reader after editing its configuration.
 | Cloned voices | Base | The recording and transcript, including voices made with VoiceDesign |
 | Trained voices | The named checkpoint | The model weights and speaker |
 
+Only models that are reading take GPU memory: the ones for the voices chosen in
+**Settings** or a book's cast. A model loads the first time one of its voices reads, which
+takes a few seconds, and leaves the GPU after ten minutes without use. If another model needs
+the room, the one used longest ago leaves sooner.
+
 Adding more recording pairs lets you keep many narrators on one Base model. Each
-trained checkpoint takes additional GPU memory. Previously prepared audiobooks
+trained checkpoint takes about 4 GB while it is in use. A cast with more trained voices
+than fit still works, with a pause each time one is swapped in. Previously prepared audiobooks
 keep the voice chosen when they were made. Start a new playback session to hear a
 changed voice in an unprepared book.
 
@@ -172,7 +178,7 @@ Use a single-speaker model. The service reads its speaker ID from the checkpoint
 
 The directory name appears as both the voice and the model. Use 1–64 letters or
 digits with optional hyphens or underscores after the first character. The names
-`Base` and `CustomVoice` are reserved. Each installed model uses GPU memory at startup.
+`Base` and `CustomVoice` are reserved. You can install more models than fit on the GPU.
 
 Restart Qwen, refresh voices in **Settings**, then choose **Trained voices → Cedar**.
 Use **Hear this voice** before saving. Replacing a checkpoint changes its audio
@@ -236,8 +242,7 @@ voices/
    under **Cloned voices**. Choose the language of the book, preview and save.
 
 The service reads the folder at startup. A missing transcript or invalid recording can
-prevent startup. Move an incomplete pair out of the folder while you correct it. The
-first recording loads Base alongside CustomVoice, increasing GPU memory usage.
+prevent startup. Move an incomplete pair out of the folder while you correct it.
 
 ## Reader configuration
 
@@ -382,7 +387,7 @@ audio files. Use **Make it again** to replace an old recording or finish an inco
 | --- | --- |
 | `mise` or `uv` is missing | Follow the installation links above, reopen your terminal and check the command is on `PATH`. |
 | No Qwen environment or cached model found | Check `mise run qwen-paths` and any overrides. Run `mise run setup-qwen` in the same environment as the service. |
-| GPU unavailable or out of memory | Check `nvidia-smi`. Try built-in voices first with an empty voices folder, then retry with a reference. |
+| GPU unavailable or out of memory | Check `nvidia-smi` and close other programs that use the GPU. A book with one narrator needs about 6 GB free. Each more trained voice, cloned voices together and built-in voices together add about 4 GB. |
 | Connection failed | Check the Qwen terminal for startup errors, test `/v1/voices` and match `QWEN_URL` to the speech port. Then choose **Retry connection**. |
 | A voice is missing | Check filename case, extensions, WAV duration and transcript. Restart Qwen before selecting **Refresh voices**. |
 | Playback stalls | Try shorter passages for faster starts or increase **Prepare ahead** in **Settings → Playback**. For slower hardware, prepare the whole audiobook first. |

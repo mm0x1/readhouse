@@ -1,10 +1,14 @@
 """Loopback Qwen3-TTS service. Only the Readhouse server talks to this process."""
 import asyncio
+import functools
+import gc
 import hashlib
 import io
 import os
 import re
 import threading
+import time
+import weakref
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -20,13 +24,17 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from models import REVISIONS, model_path, trained_models
+from models import REVISIONS, fingerprint, model_path, speakers, trained_models
 
 LANGUAGES = {
     "auto": "Auto", "en": "English", "zh-cn": "Chinese", "de": "German",
     "es": "Spanish", "fr": "French", "it": "Italian", "ja": "Japanese",
     "ko": "Korean", "pt": "Portuguese", "ru": "Russian",
 }
+# A model nobody has used for this long leaves the GPU. Loading it again takes a few seconds.
+IDLE_SECONDS = 10 * 60
+# What reading a long passage needs besides the model itself.
+WORKING_MEMORY = 2 * 1024**3
 
 
 class Speech(BaseModel):
@@ -47,11 +55,13 @@ class Book(BaseModel):
     quotes: list[Annotated[list[int], Field(min_length=2, max_length=2)]] = Field(max_length=200_000)
 
 
-codecs = {}
+# Goes with the last model that uses it.
+codecs = weakref.WeakValueDictionary()
 
 
-def load_model(name: str):
-    return load_checkpoint(model_path(name))
+def free_memory():
+    torch.cuda.empty_cache()
+    return torch.cuda.mem_get_info()[0]
 
 
 def load_checkpoint(path: str):
@@ -69,14 +79,20 @@ def shared_codec(folder, codec):
 
     In bfloat16 it misreads nearly every frame of a reference recording and plays all speech back
     further from the original. Sharing it costs less memory than a small copy for each voice."""
+    key = codec_key(folder)
+    shared = codecs.get(key)
+    if shared is None:
+        codec.model.to(torch.float32)
+        codecs[key] = shared = codec
+    return shared
+
+
+@functools.cache
+def codec_key(folder):
     digest = hashlib.sha256((folder / "config.json").read_bytes())
     with (folder / "model.safetensors").open("rb") as weights:
         digest.update(hashlib.file_digest(weights, "sha256").digest())
-    key = digest.hexdigest()
-    if key not in codecs:
-        codec.model.to(torch.float32)
-        codecs[key] = codec
-    return codecs[key]
+    return digest.hexdigest()
 
 
 def load_reference(path):
@@ -98,35 +114,70 @@ def load_reference(path):
 
 
 class Synthesizer:
+    """Lists every installed voice at once. A model only goes on the GPU when one of its voices reads."""
+
     def __init__(self):
-        self.models = {"CustomVoice": load_model("CustomVoice")}
+        self.models = {}  # On the GPU, least recently used first.
+        self.used = {}
+        self.folders = {"CustomVoice": Path(model_path("CustomVoice"))}
         self.voices = {
             name: {"id": name, "model": "CustomVoice", "revision": REVISIONS["CustomVoice"]}
-            for name in sorted(self.models["CustomVoice"].get_supported_speakers())
+            for name in speakers(self.folders["CustomVoice"])[1]
         }
         self.trained_speakers = {}
-        for path, revision in trained_models():
-            model = load_checkpoint(str(path))
-            speakers = model.get_supported_speakers() or []
-            if model.model.tts_model_type != "custom_voice" or len(speakers) != 1:
+        self.trained_files = {}
+        for path, revision, files in trained_models():
+            kind, names = speakers(path)
+            if kind != "custom_voice" or len(names) != 1:
                 raise ValueError(f"{path.name} must be a single-speaker CustomVoice checkpoint")
             voice = "trained:" + path.name
-            self.models[path.name] = model
-            self.trained_speakers[voice] = speakers[0]
+            self.folders[path.name] = path
+            self.trained_files[path.name] = files
+            self.trained_speakers[voice] = names[0]
             self.voices[voice] = {"id": voice, "model": path.name, "revision": revision}
+        self.references = {}
         self.prompts = {}
         voices = Path(os.environ["QWEN_VOICES_DIR"])
         if not voices.is_dir():
             raise ValueError(f"Missing voice directory: {voices}. Check QWEN_VOICES_DIR or run setup.")
         for path in sorted(voices.glob("*.wav")):
             audio, transcript, revision = load_reference(path)
-            if "Base" not in self.models:
-                self.models["Base"] = load_model("Base")
+            if "Base" not in self.folders:
+                self.folders["Base"] = Path(model_path("Base"))
             voice = "clone:" + path.stem
-            self.prompts[voice] = self.models["Base"].create_voice_clone_prompt(
-                ref_audio=audio, ref_text=transcript
-            )
+            self.references[voice] = dict(ref_audio=audio, ref_text=transcript)
             self.voices[voice] = {"id": voice, "model": "Base", "revision": revision}
+
+    def model(self, name):
+        if name not in self.models:
+            folder = self.folders[name]
+            # Its audio is stored under the revision of the files that were there at startup.
+            if name in self.trained_files and fingerprint(folder) != self.trained_files[name]:
+                raise HTTPException(409, f"{name} has changed. Restart Qwen3-TTS to use it")
+            needed = (folder / "model.safetensors").stat().st_size + WORKING_MEMORY
+            while self.models and free_memory() < needed:
+                self.release([next(iter(self.models))])
+            self.models[name] = load_checkpoint(str(folder))
+        self.models[name] = self.models.pop(name)
+        self.used[name] = time.monotonic()
+        return self.models[name]
+
+    def release(self, names):
+        for name in names:
+            del self.models[name]
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    def release_idle(self):
+        oldest = time.monotonic() - IDLE_SECONDS
+        idle = [name for name in self.models if self.used[name] < oldest]
+        if idle:
+            self.release(idle)
+
+    def prompt(self, voice, model):
+        if voice not in self.prompts:
+            self.prompts[voice] = model.create_voice_clone_prompt(**self.references[voice])
+        return self.prompts[voice]
 
     def generate(self, data: Speech, cancelled: threading.Event) -> bytes:
         profile = self.voices.get(data.voice)
@@ -141,19 +192,30 @@ class Synthesizer:
             options["temperature"] = data.temperature
         if data.repetitionPenalty is not None:
             options["repetition_penalty"] = data.repetitionPenalty
+        try:
+            return self.read(data, options, cancelled)
+        except torch.OutOfMemoryError:
+            pass
+        # Out here, what the failed attempt held can be freed. Nothing else may stay for the second.
+        self.release([name for name in self.models if name != data.model])
+        try:
+            return self.read(data, options, cancelled)
+        except torch.OutOfMemoryError:
+            raise HTTPException(507, "Not enough free GPU memory") from None
 
+    def read(self, data: Speech, options: dict, cancelled: threading.Event) -> bytes:
         # qwen-tts 0.1.1 builds its own generation kwargs and ignores stopping_criteria.
         # Check at each talker step so a disconnected request never returns partial speech.
         def check_cancelled(module, inputs):
             if cancelled.is_set():
                 raise HTTPException(409, "Cancelled")
 
-        model = self.models[profile["model"]]
+        model = self.model(data.model)
         hook = model.model.talker.register_forward_pre_hook(check_cancelled)
         try:
             if data.model == "Base":
                 waves, rate = model.generate_voice_clone(
-                    voice_clone_prompt=self.prompts[data.voice], **options
+                    voice_clone_prompt=self.prompt(data.voice, model), **options
                 )
             else:
                 waves, rate = model.generate_custom_voice(
@@ -162,6 +224,7 @@ class Synthesizer:
                 )
         finally:
             hook.remove()
+            self.used[data.model] = time.monotonic()
         samples = np.asarray(waves[0])
         if (rate != 24000 or samples.ndim != 1 or not 0 < len(samples) <= rate * 360
                 or not np.isfinite(samples).all() or not samples.any()):
@@ -176,7 +239,16 @@ async def lifespan(app: FastAPI):
     app.state.synth = Synthesizer()
     app.state.gpu = asyncio.Lock()
     app.state.casting = asyncio.Lock()
+    tidying = asyncio.create_task(tidy(app.state))
     yield
+    tidying.cancel()
+
+
+async def tidy(state):
+    while True:
+        await asyncio.sleep(60)
+        async with state.gpu:
+            state.synth.release_idle()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)

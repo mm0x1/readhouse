@@ -1,5 +1,6 @@
 """Readhouse's local Qwen3-TTS installation and model pins."""
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -26,6 +27,24 @@ def model_path(name: str, *, download=False) -> str:
     )
 
 
+def speakers(folder):
+    """A checkpoint's type and speakers, from its settings alone."""
+    config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    return config.get("tts_model_type"), sorted(name.lower() for name in config["talker_config"].get("spk_id") or {})
+
+
+def assets(folder):
+    """The files that shape a checkpoint's sound, the speech tokenizer and generation settings included."""
+    return [path for path in sorted(folder.rglob("*"))
+            if path.is_file() and path.suffix in {".json", ".safetensors", ".txt"}]
+
+
+def fingerprint(folder):
+    """Quick to compare, unlike a hash: tells whether the files are still the ones that were hashed."""
+    files = [(path.relative_to(folder).as_posix(), path.stat()) for path in assets(folder)]
+    return [(name, stat.st_ino, stat.st_size, stat.st_mtime_ns) for name, stat in files]
+
+
 def trained_models():
     """Only directories installed by the operator can register a model."""
     root = Path(os.environ["READHOUSE_QWEN_HOME"]) / "models" / "trained"
@@ -36,14 +55,13 @@ def trained_models():
             raise ValueError(f"Invalid or reserved trained model name: {path.name}")
         if not (path / "model.safetensors").is_file():
             raise ValueError(f"Missing model.safetensors for {path.name}")
-        # Include the speech tokenizer and generation settings in the audio cache key.
+        files = fingerprint(path)
         digest = hashlib.sha256()
-        for asset in sorted(path.rglob("*")):
-            if asset.is_file() and asset.suffix in {".json", ".safetensors", ".txt"}:
-                digest.update(asset.relative_to(path).as_posix().encode() + b"\0")
-                with asset.open("rb") as source:
-                    digest.update(hashlib.file_digest(source, "sha256").digest())
-        yield path, digest.hexdigest()
+        for asset in assets(path):
+            digest.update(asset.relative_to(path).as_posix().encode() + b"\0")
+            with asset.open("rb") as source:
+                digest.update(hashlib.file_digest(source, "sha256").digest())
+        yield path, digest.hexdigest(), files
 
 
 if __name__ == "__main__":

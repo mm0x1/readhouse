@@ -338,6 +338,14 @@ describe('Qwen client', () => {
 		await expect(offline.voices()).rejects.toMatchObject({ status: 503 });
 	});
 
+	it('says when the graphics card is full', async () => {
+		const profile = await services.qwen.snapshot(DEFAULT_VOICE_SETTINGS);
+		const client = new Qwen(fake.url, async () => new Response(null, { status: 507 }));
+		await expect(
+			client.generate('x', DEFAULT_VOICE_SETTINGS, profile, new AbortController().signal)
+		).rejects.toMatchObject({ status: 503, message: expect.stringContaining('graphics card') });
+	});
+
 	it('never follows redirects or accepts URLs in place of speech', async () => {
 		const profile = await services.qwen.snapshot(DEFAULT_VOICE_SETTINGS);
 		for (const response of [

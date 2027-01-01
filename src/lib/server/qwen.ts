@@ -112,6 +112,11 @@ export class Qwen {
 						422,
 						'Finding characters needs one more install. Run mise run setup-cast next to Qwen3-TTS, then try again.'
 					);
+				if (response.status === 507)
+					throw new QwenError(
+						503,
+						'The graphics card is short of memory. Close other programs that use it, then try again.'
+					);
 				if (response.status === 503)
 					throw new QwenError(503, 'Qwen3-TTS is starting. Try again shortly.');
 				throw new QwenError(

@@ -1,5 +1,6 @@
 """Exercise the real HTTP and audio boundary without a GPU or model downloads."""
 import io
+import json
 import os
 import subprocess
 import sys
@@ -27,9 +28,6 @@ class FakeModel:
         self.prompts = []
         self.requests = []
 
-    def get_supported_speakers(self):
-        return ["ryan"]
-
     def create_voice_clone_prompt(self, ref_audio, ref_text):
         self.prompts.append((ref_audio, ref_text))
         return "clone prompt"
@@ -43,6 +41,15 @@ class FakeModel:
     generate_voice_clone = speak
 
 
+def checkpoint(folder, *names, weights=b"first"):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "model.safetensors").write_bytes(weights)
+    (folder / "config.json").write_text(json.dumps({
+        "tts_model_type": "custom_voice", "talker_config": {"spk_id": dict.fromkeys(names, 3000)},
+    }))
+    return folder
+
+
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -53,7 +60,12 @@ class ServiceTests(unittest.TestCase):
         self.transcript.write_text("A short line.")
         self.enterContext(patch.dict(os.environ, QWEN_VOICES_DIR=directory, READHOUSE_QWEN_HOME=directory))
         self.models = {"CustomVoice": FakeModel(), "Base": FakeModel()}
-        self.enterContext(patch.object(server, "load_model", self.models.__getitem__))
+        for name, names in (("CustomVoice", ["Ryan"]), ("Base", [])):
+            checkpoint(self.path.parent / "pinned" / name, *names)
+        self.enterContext(patch.object(server, "model_path", lambda name: str(self.path.parent / "pinned" / name)))
+        self.load = self.enterContext(patch.object(
+            server, "load_checkpoint", side_effect=lambda path: self.models[Path(path).name]))
+        self.free = self.enterContext(patch.object(server, "free_memory", return_value=2**40))
         self.client = self.enterContext(TestClient(server.app))
         response = self.client.get("/v1/voices")
         self.assertEqual(response.json()["engine"], "qwen3")
@@ -80,32 +92,88 @@ class ServiceTests(unittest.TestCase):
         )])
 
     def test_trained_voice_uses_its_own_checkpoint_and_revision(self):
-        folder = self.path.parent / "models" / "trained" / "Cedar"
-        folder.mkdir(parents=True)
-        weights = folder / "model.safetensors"
-        weights.write_bytes(b"first")
-        trained = FakeModel()
-        trained.tts_model_type = "custom_voice"
-        trained.get_supported_speakers = lambda: ["reader"]
-        with patch.object(server, "load_checkpoint", return_value=trained) as load:
-            synth = server.Synthesizer()
-            load.assert_called_once_with(str(folder))
-            profile = synth.voices["trained:Cedar"]
-            self.assertEqual(profile["model"], "Cedar")
-            request = server.Speech(**self.request(
-                voice=profile["id"], model=profile["model"], revision=profile["revision"]
-            ))
-            synth.generate(request, threading.Event())
-            self.assertEqual(trained.requests[0]["speaker"], "reader")
-            self.assertFalse(self.models["CustomVoice"].requests)
-            weights.write_bytes(b"second")
-            changed = server.Synthesizer()
+        folder = self.trained("Cedar")
+        synth = server.Synthesizer()
+        request = self.reading(synth, "trained:Cedar")
+        self.assertEqual(request.model, "Cedar")
+        synth.generate(request, threading.Event())
+        self.load.assert_called_once_with(str(folder))
+        self.assertEqual(self.models["Cedar"].requests[0]["speaker"], "reader")
+        self.assertFalse(self.models["CustomVoice"].requests)
+        checkpoint(folder, "reader", weights=b"second")
+        changed = server.Synthesizer()
+        with self.assertRaises(HTTPException) as caught:
+            changed.generate(request, threading.Event())
+        self.assertEqual(caught.exception.status_code, 409)
+        checkpoint(folder, "one", "two")
+        with self.assertRaisesRegex(ValueError, "single-speaker"):
+            server.Synthesizer()
+
+    def trained(self, name):
+        self.models[name] = FakeModel()
+        return checkpoint(self.path.parent / "models" / "trained" / name, "reader")
+
+    def reading(self, synth, voice):
+        profile = synth.voices[voice]
+        return server.Speech(**self.request(voice=voice, model=profile["model"], revision=profile["revision"]))
+
+    def test_only_voices_that_read_are_loaded(self):
+        for name in ("Cedar", "Oak"):
+            self.trained(name)
+        synth = server.Synthesizer()
+        self.assertLessEqual({"ryan", "clone:Test", "trained:Cedar", "trained:Oak"}, set(synth.voices))
+        self.load.assert_not_called()
+        for _ in range(2):
+            synth.generate(self.reading(synth, "trained:Oak"), threading.Event())
+        self.assertEqual(list(synth.models), ["Oak"])
+        self.assertEqual(self.load.call_count, 1)
+
+    def test_an_unused_voice_is_unloaded_after_a_while(self):
+        self.trained("Cedar")
+        synth = server.Synthesizer()
+        with patch.object(server.time, "monotonic") as clock:
+            clock.return_value = 1000
+            synth.generate(self.reading(synth, "trained:Cedar"), threading.Event())
+            clock.return_value += server.IDLE_SECONDS
+            synth.generate(self.reading(synth, "ryan"), threading.Event())
+            synth.release_idle()
+            self.assertEqual(list(synth.models), ["Cedar", "CustomVoice"])
+            clock.return_value += 1
+            synth.release_idle()
+        self.assertEqual(list(synth.models), ["CustomVoice"])
+
+    def test_a_full_gpu_makes_room_by_unloading_what_was_used_longest_ago(self):
+        for name in ("Cedar", "Oak", "Elm"):
+            self.trained(name)
+        synth = server.Synthesizer()
+        # Room for two models besides the working memory.
+        self.free.side_effect = lambda: server.WORKING_MEMORY + (5 if len(synth.models) < 2 else 0)
+        for name in ("Cedar", "Oak", "Cedar", "Elm"):
+            synth.generate(self.reading(synth, "trained:" + name), threading.Event())
+        self.assertEqual(list(synth.models), ["Cedar", "Elm"])
+
+    def test_running_out_of_memory_tries_once_more_with_the_gpu_to_itself(self):
+        self.trained("Cedar")
+        synth = server.Synthesizer()
+        synth.generate(self.reading(synth, "ryan"), threading.Event())
+        request, cedar = self.reading(synth, "trained:Cedar"), self.models["Cedar"]
+        full = torch.OutOfMemoryError("full")
+        with patch.object(cedar, "generate_custom_voice", side_effect=[full, cedar.speak()]):
+            self.assertTrue(synth.generate(request, threading.Event()))
+        self.assertEqual(list(synth.models), ["Cedar"])
+        with patch.object(cedar, "generate_custom_voice", side_effect=full):
             with self.assertRaises(HTTPException) as caught:
-                changed.generate(request, threading.Event())
-            self.assertEqual(caught.exception.status_code, 409)
-            trained.get_supported_speakers = lambda: ["one", "two"]
-            with self.assertRaisesRegex(ValueError, "single-speaker"):
-                server.Synthesizer()
+                synth.generate(request, threading.Event())
+        self.assertEqual(caught.exception.status_code, 507)
+
+    def test_files_replaced_while_running_are_never_read_as_the_old_voice(self):
+        folder = self.trained("Cedar")
+        synth = server.Synthesizer()
+        checkpoint(folder, "reader", weights=b"other")
+        with self.assertRaises(HTTPException) as caught:
+            synth.generate(self.reading(synth, "trained:Cedar"), threading.Event())
+        self.assertEqual(caught.exception.status_code, 409)
+        self.load.assert_not_called()
 
     def test_prompt_is_reused_and_not_exposed(self):
         model = self.models["Base"]
@@ -188,7 +256,9 @@ class CodecTests(unittest.TestCase):
         (codec / "config.json").write_text("{}")
         (codec / "model.safetensors").write_bytes(content)
         speaker, sound = (torch.nn.Linear(2, 2).to(torch.bfloat16) for _ in range(2))
-        model = SimpleNamespace(talker=speaker, speech_tokenizer=SimpleNamespace(model=sound))
+        tokenizer = FakeModel()
+        tokenizer.model = sound
+        model = SimpleNamespace(talker=speaker, speech_tokenizer=tokenizer)
         with patch("qwen_tts.Qwen3TTSModel.from_pretrained", return_value=SimpleNamespace(model=model)):
             return server.load_checkpoint(str(folder)).model
 
