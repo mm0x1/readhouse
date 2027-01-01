@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -178,6 +179,28 @@ class ServiceTests(unittest.TestCase):
                      {"text": "Hi.", "quotes": [[2, 1]]}, {"text": "Hi.", "quotes": [[0]]},
                      {"text": "Hi.", "quotes": [], "path": "/tmp"}):
             self.assertEqual(self.client.post("/v1/cast", json=body).status_code, 422)
+
+
+class CodecTests(unittest.TestCase):
+    def load(self, folder, content):
+        codec = folder / "speech_tokenizer"
+        codec.mkdir(parents=True)
+        (codec / "config.json").write_text("{}")
+        (codec / "model.safetensors").write_bytes(content)
+        speaker, sound = (torch.nn.Linear(2, 2).to(torch.bfloat16) for _ in range(2))
+        model = SimpleNamespace(talker=speaker, speech_tokenizer=SimpleNamespace(model=sound))
+        with patch("qwen_tts.Qwen3TTSModel.from_pretrained", return_value=SimpleNamespace(model=model)):
+            return server.load_checkpoint(str(folder)).model
+
+    def test_voices_share_one_codec_in_full_precision(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(server.codecs, clear=True))
+        one, two, other = (self.load(root / name, data) for name, data in (("a", b"1"), ("b", b"1"), ("c", b"2")))
+        self.assertIs(one.speech_tokenizer, two.speech_tokenizer)
+        self.assertIsNot(one.speech_tokenizer, other.speech_tokenizer)
+        for model in (one, two, other):
+            self.assertEqual(model.speech_tokenizer.model.weight.dtype, torch.float32)
+            self.assertEqual(model.talker.weight.dtype, torch.bfloat16)
 
 
 class PathTests(unittest.TestCase):

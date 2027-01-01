@@ -47,6 +47,9 @@ class Book(BaseModel):
     quotes: list[Annotated[list[int], Field(min_length=2, max_length=2)]] = Field(max_length=200_000)
 
 
+codecs = {}
+
+
 def load_model(name: str):
     return load_checkpoint(model_path(name))
 
@@ -54,9 +57,26 @@ def load_model(name: str):
 def load_checkpoint(path: str):
     from qwen_tts import Qwen3TTSModel
 
-    return Qwen3TTSModel.from_pretrained(
+    model = Qwen3TTSModel.from_pretrained(
         path, device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa"
     )
+    model.model.speech_tokenizer = shared_codec(Path(path) / "speech_tokenizer", model.model.speech_tokenizer)
+    return model
+
+
+def shared_codec(folder, codec):
+    """One copy for every checkpoint that ships the same codec, in full precision.
+
+    In bfloat16 it misreads nearly every frame of a reference recording and plays all speech back
+    further from the original. Sharing it costs less memory than a small copy for each voice."""
+    digest = hashlib.sha256((folder / "config.json").read_bytes())
+    with (folder / "model.safetensors").open("rb") as weights:
+        digest.update(hashlib.file_digest(weights, "sha256").digest())
+    key = digest.hexdigest()
+    if key not in codecs:
+        codec.model.to(torch.float32)
+        codecs[key] = codec
+    return codecs[key]
 
 
 def load_reference(path):
